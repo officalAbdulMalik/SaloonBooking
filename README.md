@@ -61,10 +61,12 @@ Set these where you host it (see `.env.example`):
 | `SITE_URL` | The address people visit, such as `https://example.com`. Every link in an email uses it |
 | `RESEND_API_KEY`, `EMAIL_FROM` | Sends booking emails through [Resend](https://resend.com). Firebase sends the sign-in ones itself |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Deposits, through [Stripe Connect](https://docs.stripe.com/connect). Point a webhook for the `checkout.session` events at `/api/stripe`. Without these, customers pay at the salon |
-| `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_APP_ID` | The [Firebase](https://console.firebase.google.com) project that signs people in. Turn on Email/Password and Google there, and add your site's address under Authentication, Settings, Authorized domains |
+| `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_APP_ID` | Only to use a different [Firebase](https://console.firebase.google.com) project from the one in `src/lib/env.ts` |
 | `CRON_SECRET` | Only for hosts that sleep between requests, such as Vercel. Call `/api/cron` every minute with `Authorization: Bearer <secret>`. Elsewhere reminders and retries run by themselves |
 
 Then `npm run build` and `npm start`. Never set `DEMO_MODE` on a real site: it opens the sample accounts to anyone.
+
+In the Firebase console, add your site's address under Authentication, Settings, Authorized domains. Google sign-in won't work on it until you do.
 
 Sign in as an admin and open Settings to add your plan prices, company name and address. The terms and privacy pages say they are drafts until the company details are there. Have a lawyer read both before you open.
 

@@ -18,7 +18,7 @@ export const paymentsOn = () => Boolean(process.env.STRIPE_SECRET_KEY);
 export const serviceUrl = (name: "STRIPE_URL" | "RESEND_URL", real: string) => (isDemo() && process.env[name]) || real;
 
 /** The Firebase project that signs people in. These values are public: every visitor's browser receives them. */
-const PROJECT = { projectId: "", apiKey: "", authDomain: "", appId: "" };
+const PROJECT = { projectId: "saloonbooking-386e5c", apiKey: "AIzaSyB4JUf3Eq_AiJXCVz-TYiIVyIUERyzU6h0", authDomain: "saloonbooking-386e5c.firebaseapp.com", appId: "1:205393783619:web:4fc64e1dd895ae421f5df6" };
 export type FirebaseConfig = typeof PROJECT;
 export const firebaseConfig = (): FirebaseConfig | null => {
   const id = process.env.FIREBASE_PROJECT_ID;
