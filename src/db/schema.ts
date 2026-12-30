@@ -1,4 +1,4 @@
-import { boolean, date, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { boolean, customType, date, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import type { Part } from "@/lib/availability";
 
 // Mirrors db/migrations. Change the database there first, then here.
@@ -62,6 +62,9 @@ export const salons = pgTable("salons", {
   openDeveloping: boolean("open_developing").notNull().default(true),
   depositRule: text("deposit_rule").$type<"none" | "long" | "all">().notNull().default("long"),
   depositCents: integer("deposit_cents").notNull().default(3000),
+  stripeAccount: text("stripe_account"),
+  /** True once Stripe says this salon can receive money. */
+  takesDeposits: boolean("takes_deposits").notNull().default(false),
   createdAt: at("created_at").notNull().defaultNow(),
 });
 
@@ -71,6 +74,7 @@ export const memberships = pgTable(
     userId: uuid("user_id").notNull(),
     salonId: uuid("salon_id").notNull(),
     role: text("role").$type<"owner" | "stylist">().notNull().default("owner"),
+    stylistId: uuid("stylist_id"),
   },
   (t) => [primaryKey({ columns: [t.userId, t.salonId] })],
 );
@@ -127,7 +131,7 @@ export const clients = pgTable("clients", {
   createdAt: at("created_at").notNull().defaultNow(),
 });
 
-export type BookingStatus = "pending" | "confirmed" | "arrived" | "done" | "no_show" | "cancelled";
+export type BookingStatus = "unpaid" | "pending" | "confirmed" | "arrived" | "done" | "no_show" | "cancelled";
 export type BookingSource = "search" | "link" | "desk" | "waitlist";
 export const bookings = pgTable("bookings", {
   id: id(),
@@ -145,6 +149,7 @@ export const bookings = pgTable("bookings", {
   totalCents: integer("total_cents").notNull(),
   depositCents: integer("deposit_cents").notNull().default(0),
   status: text("status").$type<BookingStatus>().notNull().default("confirmed"),
+  payBy: at("pay_by"),
   lateCancel: boolean("late_cancel").notNull().default(false),
   source: text("source").$type<BookingSource>().notNull().default("search"),
   note: text("note").notNull().default(""),
@@ -214,6 +219,71 @@ export const platformSettings = pgTable("platform_settings", {
   feePct: numeric("fee_pct", { precision: 5, scale: 2 }).notNull().default("5"),
   offerHoldMin: integer("offer_hold_min").notNull().default(10),
   supportEmail: text("support_email").notNull().default(""),
+  companyName: text("company_name").notNull().default(""),
+  companyAddress: text("company_address").notNull().default(""),
+  soloPriceCents: integer("solo_price_cents"),
+  salonPriceCents: integer("salon_price_cents"),
+});
+
+export const payments = pgTable("payments", {
+  id: id(),
+  bookingId: uuid("booking_id").notNull(),
+  sessionId: text("session_id").notNull(),
+  url: text("url").notNull(),
+  intentId: text("intent_id"),
+  cents: integer("cents").notNull(),
+  status: text("status").$type<"open" | "paid" | "expired" | "refund_due" | "refunded">().notNull().default("open"),
+  createdAt: at("created_at").notNull().defaultNow(),
+  updatedAt: at("updated_at").notNull().defaultNow(),
+});
+
+export const outbox = pgTable("outbox", {
+  id: id(),
+  dedupeKey: text("dedupe_key").notNull(),
+  email: text("email").notNull(),
+  subject: text("subject").notNull(),
+  body: text("body").notNull(),
+  link: text("link").notNull().default(""),
+  linkLabel: text("link_label").notNull().default(""),
+  status: text("status").$type<"queued" | "sending" | "sent" | "failed" | "skipped">().notNull().default("queued"),
+  attempts: integer("attempts").notNull().default(0),
+  tryAfter: at("try_after").notNull().defaultNow(),
+  expiresAt: at("expires_at"),
+  createdAt: at("created_at").notNull().defaultNow(),
+});
+
+export const conversations = pgTable("conversations", {
+  id: id(),
+  salonId: uuid("salon_id").notNull(),
+  userId: uuid("user_id").notNull(),
+  customerSeenAt: at("customer_seen_at").notNull().defaultNow(),
+  salonSeenAt: at("salon_seen_at").notNull().defaultNow(),
+  lastAt: at("last_at").notNull().defaultNow(),
+});
+
+export type Side = "customer" | "salon";
+export const chatMessages = pgTable("chat_messages", {
+  id: id(),
+  conversationId: uuid("conversation_id").notNull(),
+  side: text("side").$type<Side>().notNull(),
+  body: text("body").notNull(),
+  createdAt: at("created_at").notNull().defaultNow(),
+});
+
+const bytea = customType<{ data: Uint8Array }>({ dataType: () => "bytea" });
+export const images = pgTable("images", {
+  id: id(),
+  salonId: uuid("salon_id"),
+  userId: uuid("user_id"),
+  bytes: bytea("bytes").notNull(),
+  createdAt: at("created_at").notNull().defaultNow(),
+});
+
+export const stylistInvites = pgTable("stylist_invites", {
+  stylistId: uuid("stylist_id").primaryKey(),
+  salonId: uuid("salon_id").notNull(),
+  email: text("email").notNull(),
+  createdAt: at("created_at").notNull().defaultNow(),
 });
 
 export type User = typeof users.$inferSelect;

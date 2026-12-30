@@ -42,9 +42,9 @@ const book = (user: User, serviceId: string, start: number, date = day) =>
   createBooking(db, { salon, serviceIds: [serviceId], stylistId: ama, date, start, source: "search", user }, now);
 
 describe("booking", () => {
-  it("prices the visit on the server and asks for a deposit on long visits", async () => {
+  it("prices the visit on the server ", async () => {
     const b = await book(maya, colour, 780);
-    expect(b).toMatchObject({ totalCents: 11000, depositCents: 3000, status: "confirmed", title: "Root colour" });
+    expect(b).toMatchObject({ totalCents: 11000, depositCents: 0, status: "confirmed", title: "Root colour" });
     expect(toLocal(b.startsAt, salon.timezone)).toEqual({ date: day, min: 780 });
   });
 

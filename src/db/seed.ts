@@ -96,12 +96,13 @@ export async function seed(db: Db, now = new Date()) {
 
   const hair: t.Hair = { type: "Straight, thick", lastColour: "Box dye, September", patchTest: "Due before first colour", allergies: "None noted", chair: "Happy with quiet" };
   const prefs = { reminders: true, waitlist: true, trim: true, offers: false };
-  const [maya, ama, admin] = await db
+  const [maya, ama, admin, leo] = await db
     .insert(t.users)
     .values([
       { email: "maya@example.com", name: "Maya Torres", phone: "555 0142", photo: "/photos/face-maya.jpg", area: "Canal Street", hair, prefs },
       { email: "ama@example.com", name: "Ama Boateng", photo: "/photos/face-ama.jpg", area: "Canal Street", prefs },
       { email: "admin@example.com", name: "Rana Karim", role: "admin", prefs },
+      { email: "leo@example.com", name: "Leo Marsh", photo: "/photos/face-leo.jpg", area: "Canal Street", prefs },
     ])
     .returning();
   const people = await db
@@ -128,6 +129,16 @@ export async function seed(db: Db, now = new Date()) {
       .insert(t.stylists)
       .values(sa.stylists.map((x, position) => ({ salonId: salon.id, name: x.name, title: x.title, photo: x.photo, commissionPct: x.pct ?? 45, position })))
       .returning();
+    if (sa.slug === "copper-and-comb") {
+      await db.insert(t.memberships).values({ userId: leo.id, salonId: salon.id, role: "stylist", stylistId: chairs[1].id });
+      const ago = (min: number) => new Date(now.getTime() - min * 60000);
+      const [chat] = await db.insert(t.conversations).values({ salonId: salon.id, userId: maya.id, customerSeenAt: ago(95), salonSeenAt: ago(60), lastAt: ago(20) }).returning();
+      await db.insert(t.chatMessages).values([
+        { conversationId: chat.id, side: "customer", body: "Hi! I used a box dye about four months ago. Is that a problem for root colour?", createdAt: ago(120) },
+        { conversationId: chat.id, side: "salon", body: "Not a problem, thanks for telling us. Ama will do a strand test first, so come five minutes early.", createdAt: ago(100) },
+        { conversationId: chat.id, side: "customer", body: "Perfect. Is there parking nearby?", createdAt: ago(20) },
+      ]);
+    }
     await db.insert(t.stylistHours).values(chairs.flatMap((c, i) => Object.entries(sa.stylists[i].hours ?? week).map(([d, [a, b]]) => ({ stylistId: c.id, weekday: Number(d), startMin: a, endMin: b }))));
     await db.insert(t.stylistServices).values(chairs.flatMap((c, i) => services.filter((x) => sa.stylists[i].does.includes(x.name)).map((x) => ({ stylistId: c.id, serviceId: x.id }))));
     if (sa.status === "waiting") continue;

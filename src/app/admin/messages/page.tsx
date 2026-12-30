@@ -3,9 +3,10 @@ import { asc, desc } from "drizzle-orm";
 import { answered } from "@/actions/admin";
 import { Head } from "@/components/shell";
 import { Submit } from "@/components/submit";
-import { button, Empty, Tag } from "@/components/ui";
+import { button, Empty, Section, Tag } from "@/components/ui";
 import { getDb } from "@/db";
-import { contactMessages } from "@/db/schema";
+import { contactMessages, outbox } from "@/db/schema";
+import { emailOn } from "@/lib/env";
 import { requireAdmin } from "@/lib/auth";
 import { HOME_TZ } from "@/lib/market";
 import { clock, dayMonthLong, toLocal } from "@/lib/time";
@@ -15,6 +16,8 @@ export const metadata: Metadata = { title: "Messages" };
 export default async function Messages() {
   await requireAdmin();
   const list = await (await getDb()).select().from(contactMessages).orderBy(asc(contactMessages.answered), desc(contactMessages.createdAt)).limit(100);
+  const mail = await (await getDb()).select().from(outbox).orderBy(desc(outbox.createdAt)).limit(40);
+  const STATE = { queued: ["Waiting", "warn"], sending: ["Sending", "warn"], sent: ["Sent", "ok"], failed: ["Failed", "warn"], skipped: ["Not sent", "quiet"] } as const;
   return (
     <>
       <Head title="Messages" sub="Sent from the help page" />
@@ -28,6 +31,10 @@ export default async function Messages() {
           </article>
         );
       }) : <div className="card px-6"><Empty title="No messages yet">Anything sent from the help page lands here.</Empty></div>}
+      <Section title="Emails going out">
+        {!emailOn() && <p className="rounded-lg bg-warn px-4 py-3 text-[15px] text-warnink">Email isn’t connected, so these were written but not sent.</p>}
+        {mail.length ? <ul>{mail.map((m) => { const at = toLocal(m.createdAt, HOME_TZ); return <li key={m.id} className="border-t border-line first:border-0"><details><summary className="flex flex-wrap items-center gap-x-4 gap-y-1 py-3"><span className="min-w-0 flex-[1_1_260px]"><strong className="block break-words font-semibold">{m.subject}</strong><span className="break-words text-[15px] text-muted">{m.email}, {dayMonthLong(at.date)} at {clock(at.min)}</span></span><Tag tone={STATE[m.status][1]}>{STATE[m.status][0]}</Tag></summary><p className="whitespace-pre-line break-words rounded-lg bg-ground p-4 text-[15px]">{m.body}</p></details></li>; })}</ul> : <Empty title="Nothing yet">Booking emails, reminders and invitations are listed here.</Empty>}
+      </Section>
     </>
   );
 }

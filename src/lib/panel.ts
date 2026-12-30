@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lt, notInArray, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { bookings, chairTime, clients, stylists, waitlist, type Booking, type Client, type Salon } from "@/db/schema";
 import { freeSpans, type Span } from "./availability";
@@ -19,15 +19,15 @@ export async function dayVisits(salon: Salon, from: string, to: string) {
     .select({ booking: bookings, client: clients })
     .from(bookings)
     .innerJoin(clients, eq(clients.id, bookings.clientId))
-    .where(and(eq(bookings.salonId, salon.id), ne(bookings.status, "cancelled"), gte(bookings.startsAt, toInstant(from, 0, salon.timezone)), lt(bookings.startsAt, toInstant(addDays(to, 1), 0, salon.timezone))))
+    .where(and(eq(bookings.salonId, salon.id), notInArray(bookings.status, ["cancelled", "unpaid"]), gte(bookings.startsAt, toInstant(from, 0, salon.timezone)), lt(bookings.startsAt, toInstant(addDays(to, 1), 0, salon.timezone))))
     .orderBy(asc(bookings.startsAt));
 }
 
-/** One day, one line per chair. */
-export async function dayBoard(salon: Salon, date: string): Promise<Lane[]> {
+/** One day, one line per chair, or just one chair for a stylist’s own login. */
+export async function dayBoard(salon: Salon, date: string, only?: string | null): Promise<Lane[]> {
   const db = await getDb();
   await sweepHolds(db);
-  const chairs = await loadChairs(db, [salon.id]);
+  const chairs = (await loadChairs(db, [salon.id])).filter((c) => !only || c.id === only);
   if (!chairs.length) return [];
   const tz = salon.timezone;
   const [days, rows, blocks] = await Promise.all([

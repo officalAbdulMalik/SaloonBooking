@@ -2,13 +2,16 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { and, desc, eq, ne } from "drizzle-orm";
+import { startChat } from "@/actions/customer";
 import { Icon } from "@/components/icon";
 import { Hours, rangeFor, Ribbon } from "@/components/ribbon";
 import { SaveButton } from "@/components/save-button";
+import { Submit } from "@/components/submit";
 import { Avatar, LinkButton, Photo } from "@/components/ui";
 import { getDb } from "@/db";
 import { bookings, reviews, users } from "@/db/schema";
 import { currentUser } from "@/lib/auth";
+import { paymentsOn } from "@/lib/env";
 import { getSalon, openWeek, ratings, workingDays } from "@/lib/market";
 import { isSaved } from "@/lib/people";
 import { loadChairs, loadServices } from "@/lib/schedule";
@@ -42,6 +45,7 @@ export default async function SalonPage({ params }: PageProps<"/salons/[slug]">)
   const now = weekday(today(salon.timezone));
   const groups = [...Map.groupBy(menu, (s) => s.category)];
   const quotes = said.filter((x) => x.r.body).slice(0, 4);
+  const asks = paymentsOn() && salon.takesDeposits && salon.depositRule !== "none" ? `${salon.depositRule === "all" ? "Each visit" : "Visits over 90 minutes"} ask for a ${money(salon.depositCents)} deposit, taken off your total.` : "";
   const book = `/salons/${salon.slug}/book`;
   return (
     <main id="main" className="wrap-wide pb-16 pt-6">
@@ -58,7 +62,7 @@ export default async function SalonPage({ params }: PageProps<"/salons/[slug]">)
                 <span className="inline-flex items-center gap-1.5"><Icon name="pin" size={18} />{salon.address}</span>
               </div>
             </div>
-            <SaveButton kind="salon" id={salon.slug} saved={saved} />
+            <div className="flex flex-wrap gap-2"><form action={startChat}><input type="hidden" name="salon" value={salon.slug} /><Submit kind="line" icon="chat">Message</Submit></form><SaveButton kind="salon" id={salon.slug} saved={saved} /></div>
           </div>
           <section className="flex flex-col gap-5">
             <h2 className="text-[30px]">Services</h2>
@@ -88,6 +92,12 @@ export default async function SalonPage({ params }: PageProps<"/salons/[slug]">)
               ))}
             </ul>
           </section>
+          {salon.gallery.length > (salon.photo ? 0 : 1) && (
+            <section className={`flex flex-col gap-4 ${salon.gallery.length <= 2 ? "md:hidden" : ""}`}>
+              <h2 className="text-[30px]">Their work</h2>
+              <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3">{salon.gallery.map((g, i) => <li key={g} className="relative h-[200px] overflow-hidden rounded-[10px]"><Photo src={g} alt={`Work from ${salon.name}, photo ${i + 1}`} sizes="300px" /></li>)}</ul>
+            </section>
+          )}
           {quotes.length > 0 && (
             <section className="flex flex-col gap-4">
               <h2 className="text-[30px]">Reviews</h2>
@@ -114,7 +124,7 @@ export default async function SalonPage({ params }: PageProps<"/salons/[slug]">)
             ))}
             <Hours range={range} className="pl-[72px]" />
             <LinkButton href={book} className="min-h-[50px]">Book a time</LinkButton>
-            <p className="text-[15px] text-muted">Free to move or cancel until {salon.cancelHours} hours before.</p>
+            <p className="text-[15px] text-muted">Free to move or cancel until {salon.cancelHours} hours before.{asks && ` ${asks}`}</p>
           </div>
           <div className="card p-6">
             <h2 className="mb-2.5 text-[22px]">Hours</h2>

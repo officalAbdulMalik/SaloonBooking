@@ -1,11 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { answer, leaveWaitlist } from "@/actions/customer";
+import { answer, dropMine, leaveWaitlist } from "@/actions/customer";
 import { StatusTag } from "@/components/booking-bits";
 import { Icon } from "@/components/icon";
 import { Ribbon } from "@/components/ribbon";
 import { ActionForm, Submit } from "@/components/submit";
-import { Empty, LinkButton, Photo } from "@/components/ui";
+import { button, Empty, LinkButton, Photo } from "@/components/ui";
+import { getDb } from "@/db";
+import { unread } from "@/lib/chat";
+import { depositOf } from "@/lib/payments";
 import { requireUser } from "@/lib/auth";
 import { visits, waiting } from "@/lib/people";
 import { clock, dayMonthLong, longDay, money, toLocal } from "@/lib/time";
@@ -14,12 +17,26 @@ export const metadata: Metadata = { title: "My bookings" };
 
 export default async function Bookings() {
   const user = await requireUser("/bookings");
-  const [all, queue] = await Promise.all([visits(user.id), waiting(user.id)]);
+  const db = await getDb();
+  const queue = await waiting(user.id); // also lets go of anything that has run out
+  const [all, news] = await Promise.all([visits(user.id), unread(db, { userId: user.id })]);
+  const due = all.filter((v) => v.booking.status === "unpaid");
+  const paid = await depositOf(db, due.map((v) => v.booking.id));
   const live = all.filter((v) => ["pending", "confirmed", "arrived"].includes(v.booking.status)).reverse();
-  const past = all.filter((v) => !live.includes(v));
+  const past = all.filter((v) => !live.includes(v) && !due.includes(v));
   return (
     <main id="main" className="wrap-wide flex flex-col gap-10 py-8 pb-16">
-      <h1 className="text-[clamp(30px,4vw,44px)]">My bookings</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-[clamp(30px,4vw,44px)]">My bookings</h1><LinkButton kind="line" icon="chat" href="/messages">Messages{news ? ` (${news} new)` : ""}</LinkButton></div>
+      {due.map(({ booking: b, salon }) => {
+        const at = toLocal(b.startsAt, salon.timezone);
+        return (
+          <section key={b.id} aria-label="Waiting for payment" className="flex flex-wrap items-center gap-4 rounded-xl bg-warn p-5 text-warnink">
+            <p className="min-w-0 flex-[1_1_280px]"><strong className="font-semibold">Pay the deposit to keep {longDay(at.date)}, {clock(at.min)}</strong><br />{b.title} at {salon.name}. Held until {clock(toLocal(b.payBy!, salon.timezone).min)}.</p>
+            {paid.has(b.id) && <a className={button()} href={paid.get(b.id)!.url}>Pay {money(b.depositCents)}</a>}
+            <form action={dropMine}><input type="hidden" name="ref" value={b.ref} /><Submit kind="ghost">Let it go</Submit></form>
+          </section>
+        );
+      })}
       <section aria-label="Coming up" className="flex flex-col gap-5">
         {live.map(({ booking: b, salon, stylist }) => {
           const at = toLocal(b.startsAt, salon.timezone);

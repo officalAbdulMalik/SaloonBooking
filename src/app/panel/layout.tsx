@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Shell } from "@/components/shell";
 import { Photo } from "@/components/ui";
-import { requireSalon } from "@/lib/auth";
+import { getDb } from "@/db";
+import { requireStaff } from "@/lib/auth";
+import { unread } from "@/lib/chat";
 
 export const metadata: Metadata = { title: { default: "Salon panel", template: "%s · Salon panel" } };
 const NOTE = {
@@ -12,12 +14,14 @@ const NOTE = {
 };
 
 export default async function PanelLayout({ children }: LayoutProps<"/panel">) {
-  const { salon } = await requireSalon();
+  const { salon, role } = await requireStaff();
+  const owner = role === "owner";
+  const news = owner ? await unread(await getDb(), { salonId: salon.id }) : 0;
   return (
     <Shell
-      items={[["Today", "/panel", "clock"], ["Calendar", "/panel/calendar", "cal"], ["Clients", "/panel/clients", "users"], ["Services", "/panel/services", "cut"], ["Team", "/panel/team", "user"], ["Reports", "/panel/reports", "chart"], ["Online booking", "/panel/settings", "gear"]]}
+      items={!owner ? [["Today", "/panel", "clock"], ["Calendar", "/panel/calendar", "cal"], ["New booking", "/panel/new", "plus"], ["Block time", "/panel/block", "x"]] : [["Today", "/panel", "clock"], ["Calendar", "/panel/calendar", "cal"], ["Messages", "/panel/messages", "chat", news], ["Clients", "/panel/clients", "users"], ["Services", "/panel/services", "cut"], ["Team", "/panel/team", "user"], ["Reports", "/panel/reports", "chart"], ["Online booking", "/panel/settings", "gear"]]}
       who={
-        <Link href={salon.status === "live" ? `/salons/${salon.slug}` : "/panel/settings"} className="flex items-center gap-3 border-t border-line pt-4">
+        <Link href={salon.status === "live" ? `/salons/${salon.slug}` : owner ? "/panel/settings" : "/panel"} className="flex items-center gap-3 border-t border-line pt-4">
           <span className="relative size-10 flex-none overflow-hidden rounded-lg"><Photo src={salon.photo} sizes="40px" /></span>
           <span className="min-w-0 text-[15px]"><strong className="block truncate font-semibold">{salon.name}</strong><span className="block truncate text-sm text-muted">{salon.status === "live" ? "See your page" : salon.area}</span></span>
         </Link>

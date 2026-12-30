@@ -23,7 +23,7 @@ type State = { error?: string; ok?: string };
 type Action = (state: State, form: FormData) => Promise<State>;
 
 /** Sends a form to a server action, keeps what was typed when something is wrong, and says how it went. */
-export function ActionForm({ action, children, className = "flex flex-col gap-4", clear = false, label }: { action: Action; children: ReactNode; className?: string; clear?: boolean; label?: string }) {
+export function ActionForm({ action, children, className = "flex flex-col gap-4", clear = false, quiet = false, label }: { action: Action; children: ReactNode; className?: string; clear?: boolean; quiet?: boolean; label?: string }) {
   const [state, send, pending] = useActionState(action, {});
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
@@ -45,7 +45,7 @@ export function ActionForm({ action, children, className = "flex flex-col gap-4"
       <Busy value={pending}>
         {children}
         <FormError>{state.error}</FormError>
-        {state.ok && !pending && <p role="status" className="basis-full text-[15px] font-semibold text-deep">{state.ok}</p>}
+        {state.ok && !pending && <p role="status" className={quiet ? "sr-only" : "basis-full text-[15px] font-semibold text-deep"}>{state.ok}</p>}
       </Busy>
     </form>
   );

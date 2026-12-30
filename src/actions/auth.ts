@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { users } from "@/db/schema";
-import { endSession, issueCode, mySalon, redeemCode, safeNext, startSession } from "@/lib/auth";
+import { endSession, homeFor, issueCode, redeemCode, safeNext, startSession } from "@/lib/auth";
 import { isDemo } from "@/lib/env";
 import { sendCode } from "@/lib/mail";
 
@@ -30,8 +30,7 @@ export async function signIn(prev: SignInState, form: FormData): Promise<SignInS
   const user = code.length === 6 ? await redeemCode(email, code) : null;
   if (!user) return { ...prev, step: "code", email, error: "That code didn’t match. Check it, or send a new one." };
   await startSession(user.id);
-  const home = user.role === "admin" ? "/admin" : (await mySalon(user.id)) ? "/panel" : "/find";
-  redirect(safeNext(form.get("next"), home));
+  redirect(safeNext(form.get("next"), await homeFor(user)));
 }
 
 export async function signOut() {
@@ -42,9 +41,9 @@ export async function signOut() {
 /** One tap into a sample account. Does nothing outside demo mode. */
 export async function demoSignIn(form: FormData) {
   const email = String(form.get("email"));
-  if (!isDemo() || !["maya@example.com", "ama@example.com", "admin@example.com"].includes(email)) redirect("/sign-in");
+  if (!isDemo() || !["maya@example.com", "ama@example.com", "leo@example.com", "admin@example.com"].includes(email)) redirect("/sign-in");
   const user = await (await getDb()).query.users.findFirst({ where: eq(users.email, email) });
   if (!user) redirect("/sign-in");
   await startSession(user.id);
-  redirect(safeNext(form.get("next"), user.role === "admin" ? "/admin" : (await mySalon(user.id)) ? "/panel" : "/find"));
+  redirect(safeNext(form.get("next"), await homeFor(user)));
 }

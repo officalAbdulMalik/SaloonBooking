@@ -3,6 +3,8 @@ import type { ReactNode } from "react";
 import { Hours, Ribbon, type Piece } from "@/components/ribbon";
 import { Footer, SplitDemo } from "@/components/site";
 import { Avatar, LinkButton, Photo, Tag } from "@/components/ui";
+import { settings } from "@/lib/admin";
+import { money } from "@/lib/time";
 import { Icon } from "@/components/icon";
 
 export const metadata: Metadata = { title: "For salons", description: "Fill the open minutes in your salon’s day, including the ones inside a colour appointment." };
@@ -25,7 +27,9 @@ const PLANS: [string, string, string[]][] = [
 ];
 const STEPS = [["Tell us about the salon", "Address, what you do and how to reach you."], ["Set up your panel", "Add your services, prices and the hours for each chair while we look at your details."], ["Open your first week", "Once we’ve approved it, your page goes live and people can book."]];
 
-export default function ForSalons() {
+export default async function ForSalons() {
+  const s = await settings();
+  const prices = [s.soloPriceCents, s.salonPriceCents];
   return (
     <main id="main">
       <section className="wrap grid items-center gap-10 py-12 sm:py-16 lg:grid-cols-2">
@@ -54,7 +58,7 @@ export default function ForSalons() {
       </section>
       <section id="pricing" className="border-t border-line"><div className="wrap flex flex-col gap-8 py-20">
         <div><h2 className="text-[clamp(30px,4vw,44px)]">Pricing</h2><p className="mt-2 text-lg text-muted">Pay by the size of your salon. Change or leave any month.</p></div>
-        <div className="grid gap-5 md:grid-cols-2">{PLANS.map(([n, s, l], i) => <div key={n} className={`card flex flex-col gap-5 p-7 ${i ? "border-2 border-ink" : ""}`}><div><h3 className="text-[28px]">{n}</h3><p className="text-muted">{s}</p></div><p className="text-3xl font-semibold tracking-tight">[YOUR PRICE]<span className="text-base font-normal tracking-normal text-muted"> a month</span></p><ul className="flex flex-1 flex-col gap-2.5">{l.map((x) => <li key={x} className="flex gap-2.5"><Icon name="check" className="text-open" />{x}</li>)}</ul><LinkButton kind={i ? "solid" : "line"} href="/list-your-salon">Start with {n}</LinkButton></div>)}</div>
+        <div className="grid gap-5 md:grid-cols-2">{PLANS.map(([n, s, l], i) => <div key={n} className={`card flex flex-col gap-5 p-7 ${i ? "border-2 border-ink" : ""}`}><div><h3 className="text-[28px]">{n}</h3><p className="text-muted">{s}</p></div>{prices[i] === null ? <p className="text-xl font-semibold"><a href="/help" className="underline underline-offset-4">Ask us for a price</a></p> : <p className="text-3xl font-semibold tracking-tight">{prices[i] ? money(prices[i]) : "Free"}{prices[i] ? <span className="text-base font-normal tracking-normal text-muted"> a month</span> : null}</p>}<ul className="flex flex-1 flex-col gap-2.5">{l.map((x) => <li key={x} className="flex gap-2.5"><Icon name="check" className="text-open" />{x}</li>)}</ul><LinkButton kind={i ? "solid" : "line"} href="/list-your-salon">Start with {n}</LinkButton></div>)}</div>
       </div></section>
       <section className="bg-ground"><div className="wrap flex flex-wrap gap-10 py-20">
         <h2 className="flex-[1_1_260px] text-[clamp(30px,4vw,44px)]">Getting listed</h2>

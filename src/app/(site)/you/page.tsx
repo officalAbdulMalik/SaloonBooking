@@ -2,12 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { eq } from "drizzle-orm";
 import { signOut } from "@/actions/auth";
-import { saveHair, savePrefs, saveProfile } from "@/actions/customer";
+import { saveHair, savePhoto, savePrefs, saveProfile } from "@/actions/customer";
+import { PhotoForm } from "@/components/photo-form";
 import { ActionForm, Submit } from "@/components/submit";
 import { Avatar, Label, LinkButton, Photo, Section, Toggle } from "@/components/ui";
 import { getDb } from "@/db";
 import { salons, saved } from "@/db/schema";
-import { mySalon, requireUser } from "@/lib/auth";
+import { invitesFor, mySalon, requireUser } from "@/lib/auth";
 import { LOOKS } from "@/lib/looks";
 
 export const metadata: Metadata = { title: "Your profile" };
@@ -16,7 +17,7 @@ const HAIR = [["type", "Type", "Straight, thick"], ["lastColour", "Last colour",
 export default async function You() {
   const user = await requireUser("/you");
   const db = await getDb();
-  const [mine, panel] = await Promise.all([db.select().from(saved).where(eq(saved.userId, user.id)), mySalon(user.id)]);
+  const [mine, panel, invites] = await Promise.all([db.select().from(saved).where(eq(saved.userId, user.id)), mySalon(user.id), invitesFor(user.email)]);
   const looks = LOOKS.filter((l) => mine.some((m) => m.kind === "look" && m.key === l.key));
   const slugs = mine.filter((m) => m.kind === "salon").map((m) => m.key);
   const places = slugs.length ? (await db.select().from(salons).where(eq(salons.status, "live"))).filter((s) => slugs.includes(s.slug)) : [];
@@ -34,6 +35,7 @@ export default async function You() {
           <form action={signOut}><Submit kind="ghost" icon="out">Sign out</Submit></form>
         </div>
       </div>
+      {invites.length > 0 && <p className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-pale p-5"><strong className="font-semibold">{invites[0].salon.name} invited you to join their team</strong><LinkButton href="/invite">See invitation</LinkButton></p>}
       <section className="flex flex-col gap-4">
         <h2 className="text-[28px]">Saved looks</h2>
         {looks.length ? (
@@ -48,6 +50,7 @@ export default async function You() {
       </section>
       <div className="grid items-start gap-6 lg:grid-cols-3">
         <Section title="Your details">
+          <PhotoForm action={savePhoto} spot="me" label={user.photo ? "Change photo" : "Add a photo"} remove={user.photo ?? undefined} removeLabel="Remove your photo" />
           <ActionForm action={saveProfile} label="Your details">
             <Label label="Name"><input name="name" className="field" defaultValue={user.name} autoComplete="name" required minLength={2} maxLength={80} /></Label>
             <Label label="Mobile number"><input name="phone" type="tel" className="field" defaultValue={user.phone} autoComplete="tel" maxLength={30} /></Label>
@@ -63,13 +66,12 @@ export default async function You() {
           </ActionForm>
         </Section>
         <Section title="Messages from us">
-          <p className="-mt-2 text-muted">We keep your choices now and start sending once messages are switched on.</p>
+          <p className="-mt-2 text-muted">By email. You always hear about changes to a booking.</p>
           <ActionForm action={savePrefs} label="Messages from us" className="flex flex-col gap-3">
             <div>
               <Toggle name="reminders" label="Booking reminders" hint="The day before" defaultChecked={user.prefs.reminders} />
               <Toggle name="waitlist" label="Waitlist openings" hint="The moment a gap appears" defaultChecked={user.prefs.waitlist} />
-              <Toggle name="trim" label="Time for a trim" hint="When you’re due, based on past visits" defaultChecked={user.prefs.trim} />
-              <Toggle name="offers" label="Offers from saved salons" hint="No more than once a month" defaultChecked={user.prefs.offers} />
+              <Toggle name="trim" label="Time for a trim" hint="Six weeks after your last visit" defaultChecked={user.prefs.trim} />
             </div>
             <Submit kind="line" className="self-start">Save choices</Submit>
           </ActionForm>

@@ -11,9 +11,10 @@ import { Submit } from "@/components/submit";
 import { Avatar, button, Empty, LinkButton, Section } from "@/components/ui";
 import { VisitActions } from "@/components/visit-actions";
 import { getDb } from "@/db";
-import { requireSalon } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { findUser, isUpcoming } from "@/lib/booking";
 import { openDays, workingDays } from "@/lib/market";
+import { depositOf } from "@/lib/payments";
 import { dayBoard, filled, monday, nowIn } from "@/lib/panel";
 import { canDo } from "@/lib/schedule";
 import { addDays, clock, isDate, length, longDay, money, shortDay } from "@/lib/time";
@@ -21,7 +22,7 @@ import { addDays, clock, isDate, length, longDay, money, shortDay } from "@/lib/
 export const metadata: Metadata = { title: "Calendar" };
 
 export default async function Calendar({ searchParams }: PageProps<"/panel/calendar">) {
-  const { salon } = await requireSalon();
+  const { salon, stylistId } = await requireStaff();
   const q = await searchParams;
   const now = nowIn(salon);
   const date = isDate(q.date) ? q.date : now.date;
@@ -30,7 +31,7 @@ export default async function Calendar({ searchParams }: PageProps<"/panel/calen
   const step = week ? 7 : 1;
   const first = monday(date);
   const dates = Array.from({ length: 7 }, (_, i) => addDays(first, i));
-  const boards = await Promise.all((week ? dates : [date]).map((d) => dayBoard(salon, d)));
+  const boards = await Promise.all((week ? dates : [date]).map((d) => dayBoard(salon, d, stylistId)));
   const lanes = boards[0];
   const sel = week ? undefined : lanes.flatMap((l) => l.visits.map((v) => ({ ...v, chair: l.chair }))).find((v) => v.booking.ref === q.sel);
   const blocks = week ? [] : lanes.flatMap((l) => l.blocks.map((b) => ({ ...b, who: l.chair.name })));
@@ -38,6 +39,8 @@ export default async function Calendar({ searchParams }: PageProps<"/panel/calen
   const able = canMove ? lanes.map((l) => l.chair).filter((c) => canDo(c, sel.booking.serviceIds)) : [];
   const days = canMove && able.length ? await openDays(salon, able, workingDays(salon, able, 8, date < now.date ? now.date : date), { ignore: sel.booking.id, desk: true }) : [];
   const person = sel?.client.userId ? await findUser(await getDb(), sel.client.userId) : undefined;
+  const paid = sel ? (await depositOf(await getDb(), [sel.booking.id])).get(sel.booking.id) : undefined;
+  const deposit = paid?.status === "paid" ? paid.cents : 0;
   const tab = "inline-flex min-h-11 items-center px-5 text-[15px] font-semibold aria-[current=true]:bg-ink aria-[current=true]:text-white";
   return (
     <>
@@ -82,11 +85,11 @@ export default async function Calendar({ searchParams }: PageProps<"/panel/calen
       {sel && (
         <section aria-label="Selected visit" className="card flex flex-col gap-5 p-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div><h2 className="text-[26px]"><Link href={`/panel/clients?id=${sel.client.id}`} className="underline-offset-4 hover:underline">{sel.client.name}</Link></h2><p className="text-muted">{sel.booking.title}</p></div>
+            <div><h2 className="text-[26px]">{stylistId ? sel.client.name : <Link href={`/panel/clients?id=${sel.client.id}`} className="underline-offset-4 hover:underline">{sel.client.name}</Link>}</h2><p className="text-muted">{sel.booking.title}</p></div>
             <StatusTag status={sel.booking.status} />
           </div>
           <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            {[["Time", `${clock(sel.start)} to ${clock(sel.end)}`], ["Chair", sel.chair.name], ["Visit total", money(sel.booking.totalCents)], ["Phone", sel.client.phone || "Not given"]].map(([k, v]) => <div key={k}><dt className="text-sm text-muted">{k}</dt><dd className="text-[17px] font-semibold">{v}</dd></div>)}
+            {[["Time", `${clock(sel.start)} to ${clock(sel.end)}`], ["Chair", sel.chair.name], ["Visit total", `${money(sel.booking.totalCents)}${deposit ? `, ${money(deposit)} paid` : ""}`], ["Phone", sel.client.phone || "Not given"]].map(([k, v]) => <div key={k}><dt className="text-sm text-muted">{k}</dt><dd className="text-[17px] font-semibold">{v}</dd></div>)}
           </dl>
           {(sel.booking.note || person?.hair.allergies || sel.client.notes) && (
             <div className="flex flex-col gap-1.5 rounded-lg bg-ground p-4">

@@ -1,7 +1,7 @@
 import "server-only";
 import { and, count, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { getDb } from "@/db";
-import { bookings, contactMessages, platformSettings, reviews, salons, services, stylistHours, stylists, users } from "@/db/schema";
+import { bookings, contactMessages, payments, platformSettings, reviews, salons, services, stylistHours, stylists, users } from "@/db/schema";
 import { sweepHolds } from "./booking";
 import { HOME_TZ } from "./market";
 import { addDays, dayMonth, toInstant, toLocal, today, weekday } from "./time";
@@ -83,7 +83,7 @@ export async function customerRows() {
   const rows = await db
     .select({
       user: users,
-      n: sql<number>`count(*) filter (where ${bookings.id} is not null and ${bookings.status} <> 'cancelled')::int`,
+      n: sql<number>`count(*) filter (where ${bookings.id} is not null and ${bookings.status} not in ('cancelled', 'unpaid'))::int`,
       late: sql<number>`count(*) filter (where ${bookings.lateCancel})::int`,
       missed: sql<number>`count(*) filter (where ${bookings.status} = 'no_show')::int`,
       last: sql<string | null>`max(${bookings.startsAt}) filter (where ${bookings.status} = 'done')`,
@@ -94,4 +94,17 @@ export async function customerRows() {
     .groupBy(users.id)
     .orderBy(users.name, users.email);
   return rows.map(({ user, last, ...r }) => ({ ...user, ...r, last: last ? new Date(last) : null }));
+}
+
+export async function depositRows(month: string) {
+  const db = await getDb();
+  const next = addDays(`${month}-28`, 5).slice(0, 7);
+  return db
+    .select({ id: payments.id, ref: bookings.ref, salon: salons.name, cents: payments.cents, status: payments.status, createdAt: payments.createdAt })
+    .from(payments)
+    .innerJoin(bookings, eq(bookings.id, payments.bookingId))
+    .innerJoin(salons, eq(salons.id, bookings.salonId))
+    .where(and(gte(payments.createdAt, toInstant(`${month}-01`, 0, HOME_TZ)), lt(payments.createdAt, toInstant(`${next}-01`, 0, HOME_TZ))))
+    .orderBy(sql`${payments.createdAt} desc`)
+    .limit(200);
 }

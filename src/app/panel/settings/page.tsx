@@ -1,20 +1,26 @@
 import type { Metadata } from "next";
-import { savePage, saveRules } from "@/actions/panel";
+import { checkStripe, connectStripe, saveDeposit, salonPhoto, savePage, saveRules } from "@/actions/panel";
 import { CopyLink } from "@/components/copy-link";
+import { PhotoForm } from "@/components/photo-form";
 import { Head } from "@/components/shell";
 import { ActionForm, Submit } from "@/components/submit";
-import { Label, LinkButton, Section, Toggle } from "@/components/ui";
+import { Label, LinkButton, Photo, Section, Tag, Toggle } from "@/components/ui";
 import { requireSalon } from "@/lib/auth";
+import { paymentsOn } from "@/lib/env";
+import { COUNTRIES } from "@/lib/countries";
 
 export const metadata: Metadata = { title: "Online booking" };
 const pick = (list: [number, string][], now: number) => (list.some(([v]) => v === now) ? list : [...list, [now, String(now)] as [number, string]]).map(([v, t]) => <option key={v} value={v}>{t}</option>);
 
 export default async function Settings() {
   const { salon: s } = await requireSalon();
+  const online = paymentsOn();
+  const ready = online && (await checkStripe());
   return (
     <>
       <Head title="Online booking">{s.status === "live" && <LinkButton kind="line" href={`/salons/${s.slug}`}>See your page</LinkButton>}</Head>
       <div className="grid items-start gap-5 xl:grid-cols-2">
+        <div className="flex flex-col gap-5">
         <Section title="Booking rules">
           <ActionForm action={saveRules} label="Booking rules">
             <div className="grid gap-3.5 sm:grid-cols-3">
@@ -30,10 +36,7 @@ export default async function Settings() {
             </div>
             <Submit className="self-start">Save rules</Submit>
           </ActionForm>
-          <p className="rounded-lg bg-ground px-4 py-3 text-[15px] text-muted">Customers pay you at the salon. Deposits will appear here once online payments are switched on.</p>
         </Section>
-        <div className="flex flex-col gap-5">
-          <Section title="Your booking link"><CopyLink label="Your booking link" path={`/salons/${s.slug}/book?via=link`} /><p className="text-[15px] text-muted">Put it in your bio or on your website. Reports show how many people used it.</p></Section>
           <Section title="Your page">
             <ActionForm action={savePage} label="Your page">
               <Label label="Salon name"><input name="name" className="field" defaultValue={s.name} required minLength={2} maxLength={80} /></Label>
@@ -42,6 +45,35 @@ export default async function Settings() {
               <Label label="Good to know" hint="Access, parking, patch tests"><textarea name="about" rows={3} maxLength={600} className="field h-auto py-3" defaultValue={s.about} /></Label>
               <Submit className="self-start">Save page</Submit>
             </ActionForm>
+          </Section>
+        </div>
+        <div className="flex flex-col gap-5">
+          <div id="deposits"><Section title="Deposits" right={ready ? <Tag tone="ok">On</Tag> : undefined}>
+            {!online ? <p className="text-muted">Customers pay you at the salon. Deposits appear here once online payments are switched on.</p> : ready ? (
+              <ActionForm action={saveDeposit} label="Deposits">
+                <div className="grid gap-3.5 sm:grid-cols-2">
+                  <Label label="Ask for a deposit on"><select name="depositRule" className="field" defaultValue={s.depositRule}><option value="none">Nothing</option><option value="long">Visits over 90 minutes</option><option value="all">Every visit</option></select></Label>
+                  <Label label="Amount, $"><input name="amount" type="number" inputMode="decimal" min={1} max={500} step="0.01" className="field" defaultValue={s.depositCents / 100} required /></Label>
+                </div>
+                <p className="text-[15px] text-muted">It comes off their total on the day. If they cancel inside your free window, or you cancel, it goes back to them. If they cancel late or don’t come, you keep it.</p>
+                <Submit className="self-start">Save deposits</Submit>
+              </ActionForm>
+            ) : (
+              <ActionForm action={connectStripe} label="Get paid online">
+                <p className="text-muted">{s.stripeAccount ? "Stripe still needs a few details before it can pay you." : "Take deposits by card and have them paid to your bank. Stripe handles the money and asks who you are and where to pay you."}</p>
+                {!s.stripeAccount && <Label label="Your bank account is in"><select name="country" className="field" defaultValue="us">{COUNTRIES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></Label>}
+                <Submit kind="line" className="self-start" busy="Opening Stripe…">{s.stripeAccount ? "Carry on with Stripe" : "Connect with Stripe"}</Submit>
+              </ActionForm>
+            )}
+          </Section></div>
+          <Section title="Your booking link"><CopyLink label="Your booking link" path={`/salons/${s.slug}/book?via=link`} /><p className="text-[15px] text-muted">Put it in your bio or on your website. Reports show how many people used it.</p></Section>
+          <Section title="Photos">
+            <div className="flex flex-col gap-3"><div className="relative h-[200px] overflow-hidden rounded-[10px]"><Photo src={s.photo} alt="Your cover photo" sizes="600px" /></div><PhotoForm action={salonPhoto} spot="cover" label={s.photo ? "Change cover photo" : "Add a cover photo"} remove={s.photo ?? undefined} removeLabel="Remove cover photo" /></div>
+            <div className="flex flex-col gap-3 border-t border-line pt-4">
+              <p className="text-[15px] text-muted">Show your work. The first two sit beside your cover on a computer, and people can look through all of them on your page.</p>
+              {s.gallery.length > 0 && <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">{s.gallery.map((g, i) => <li key={g} className="flex flex-col gap-1"><span className="relative block h-[130px] overflow-hidden rounded-lg"><Photo src={g} alt={`Gallery photo ${i + 1}`} sizes="220px" /></span><PhotoForm action={salonPhoto} spot="gallery" remove={g} removeLabel={`Remove gallery photo ${i + 1}`} /></li>)}</ul>}
+              {s.gallery.length < 6 && <PhotoForm action={salonPhoto} spot="gallery" label="Add to gallery" />}
+            </div>
           </Section>
         </div>
       </div>

@@ -5,6 +5,7 @@ import { button, Tag } from "./ui";
 import { Icon } from "./icon";
 
 export const STATUS: Record<BookingStatus, [string, "ok" | "warn" | "quiet"]> = {
+  unpaid: ["Waiting for payment", "warn"],
   pending: ["Waiting for the salon", "warn"],
   confirmed: ["Confirmed", "ok"],
   arrived: ["In the chair", "ok"],
@@ -20,9 +21,9 @@ export const Directions = ({ salon }: { salon: { name: string; address: string }
   </a>
 );
 
-export const CancelForm = ({ refCode, late }: { refCode: string; late: boolean }) => (
+export const CancelForm = ({ refCode, late, keeps }: { refCode: string; late: boolean; keeps?: string }) => (
   <ActionForm action={cancelMine} className="flex flex-wrap items-center gap-3">
     <input type="hidden" name="ref" value={refCode} />
-    <Submit kind="ghost" busy="Cancelling…" confirm={late ? "It’s past the salon’s cut-off, so this counts as a late cancellation. Cancel anyway?" : "Cancel this booking?"}>Cancel booking</Submit>
+    <Submit kind="ghost" busy="Cancelling…" confirm={late ? `It’s past the salon’s cut-off, so this counts as a late cancellation${keeps ? ` and they keep your ${keeps} deposit` : ""}. Cancel anyway?` : `Cancel this booking?${keeps ? ` Your ${keeps} deposit goes back to your card.` : ""}`}>Cancel booking</Submit>
   </ActionForm>
 );

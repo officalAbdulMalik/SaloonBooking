@@ -8,15 +8,17 @@ import { ActionForm, Submit } from "@/components/submit";
 import { Empty, LinkButton, Section, Stats, Tag } from "@/components/ui";
 import { VisitActions } from "@/components/visit-actions";
 import { getDb } from "@/db";
-import { requireSalon } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { dayBoard, filled, nowIn, waitingFor } from "@/lib/panel";
 import { loadServices } from "@/lib/schedule";
 import { clock, length, longDay, money } from "@/lib/time";
 
 export default async function Today() {
-  const { salon } = await requireSalon();
+  const { salon, stylistId } = await requireStaff();
   const now = nowIn(salon);
-  const [lanes, menu, waiting] = await Promise.all([dayBoard(salon, now.date), loadServices(await getDb(), [salon.id]), waitingFor(salon, now.date)]);
+  const [lanes, menu, waiting] = await Promise.all([dayBoard(salon, now.date, stylistId), loadServices(await getDb(), [salon.id]), stylistId ? [] : waitingFor(salon, now.date)]);
+  if (stylistId && !Object.keys(lanes[0]?.chair.hours ?? {}).length)
+    return <><Head title="Welcome in" /><div className="card px-6"><Empty title="Your hours aren’t set yet">Ask {salon.name} to add your working hours. Your day line shows here after that.</Empty></div></>;
   if (!lanes.length || !menu.length || !lanes.some((l) => Object.keys(l.chair.hours).length))
     return (
       <>

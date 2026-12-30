@@ -80,3 +80,8 @@ export function union(spans: Span[]): Span[] {
 
 /** The green pieces on the day line: every minute covered by at least one visit that would fit. */
 export const openPieces = (starts: number[], min: number) => union(starts.map((s) => ({ start: s, end: s + min })));
+
+export function depositFor(salon: { depositRule: "none" | "long" | "all"; depositCents: number }, minutes: number, total: number) {
+  if (salon.depositRule === "none" || (salon.depositRule === "long" && minutes <= 90)) return 0;
+  return Math.min(salon.depositCents, total);
+}

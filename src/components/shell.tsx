@@ -1,13 +1,12 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { signOut } from "@/actions/auth";
-import type { IconName } from "./icon";
-import { SideLinks } from "./nav";
+import { SideLinks, type SideItem } from "./nav";
 import { Submit } from "./submit";
 import { Logo } from "./ui";
 
 /** The frame around the salon panel and the admin panel. */
-export const Shell = ({ items, who, dark = false, children }: { items: [string, string, IconName][]; who: ReactNode; dark?: boolean; children: ReactNode }) => (
+export const Shell = ({ items, who, dark = false, children }: { items: SideItem[]; who: ReactNode; dark?: boolean; children: ReactNode }) => (
   <div className="min-h-dvh bg-ground lg:grid lg:grid-cols-[236px_1fr]">
     <aside className={`flex min-w-0 flex-col gap-2 px-4 py-3 lg:sticky lg:top-0 lg:h-dvh lg:gap-6 lg:py-6 ${dark ? "bg-ink text-white" : "border-b border-line bg-white lg:border-b-0 lg:border-r"}`}>
       <div className="flex items-center justify-between"><Logo light={dark} /><Link href="/you" className="inline-flex min-h-11 items-center text-[15px] font-semibold lg:hidden">Account</Link></div>

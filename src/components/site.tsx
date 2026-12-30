@@ -5,13 +5,13 @@ import { CATEGORIES } from "@/lib/looks";
 import { Tabs, TopLinks } from "./nav";
 import { Avatar, LinkButton, Logo } from "./ui";
 
-export function SiteHeader({ user, panel }: { user: User | null; panel?: { href: string; label: string } }) {
+export function SiteHeader({ user, panel, unread = 0 }: { user: User | null; unread?: number; panel?: { href: string; label: string } }) {
   return (
     <header className="border-b border-line bg-white">
       <div className="wrap-wide flex min-h-[68px] items-center justify-between gap-7 py-2">
         <Logo />
         <nav aria-label="Main" className="hidden flex-1 gap-6 md:flex">
-          <TopLinks items={user ? [["Find a salon", "/find"], ["Looks", "/looks"], ["My bookings", "/bookings"], ["Saved", "/you"]] : [["Find a salon", "/find"], ["Looks", "/looks"], ["For salons", "/for-salons"], ["Help", "/help"]]} />
+          <TopLinks items={user ? [["Find a salon", "/find"], ["Looks", "/looks"], ["My bookings", "/bookings"], ["Messages", "/messages", unread], ["Saved", "/you"]] : [["Find a salon", "/find"], ["Looks", "/looks"], ["For salons", "/for-salons"], ["Help", "/help"]]} />
         </nav>
         <div className="flex items-center gap-4">
           {panel && <Link href={panel.href} className="hidden min-h-11 items-center text-[15px] font-semibold underline underline-offset-4 sm:inline-flex">{panel.label}</Link>}
@@ -36,7 +36,7 @@ export function Footer() {
   const first = (c: string) => CATEGORIES.find((x) => x.name === c)!.services[0];
   const cols: [string, [string, string][]][] = [
     ["Book", ["Hair", "Barber", "Nails", "Skin", "Brows and lashes"].map((c) => [c, `/find?service=${encodeURIComponent(first(c))}`])],
-    ["SaloonBooking", [["About", "/about"], ["Looks", "/looks"], ["Help and contact", "/help"]]],
+    ["SaloonBooking", [["About", "/about"], ["Looks", "/looks"], ["Help and contact", "/help"], ["Terms", "/terms"], ["Privacy", "/privacy"]]],
     ["For salons", [["How it works", "/for-salons"], ["Pricing", "/for-salons#pricing"], ["List your salon", "/list-your-salon"], ["Salon sign in", "/sign-in?next=/panel"]]],
   ];
   return (

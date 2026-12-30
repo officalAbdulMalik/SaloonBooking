@@ -5,11 +5,16 @@ import { redirect } from "next/navigation";
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { bookings, contactMessages, memberships, reviews, salons, saved, services, users, waitlist } from "@/db/schema";
+import { bookings, contactMessages, memberships, payments, reviews, salons, saved, services, stylistInvites, stylists, users, waitlist, type Booking } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
 import { answerOffer, BookingError, cancelBooking, createBooking, moveBooking } from "@/lib/booking";
+import { ChatError, openChat, say } from "@/lib/chat";
+import { paymentsOn } from "@/lib/env";
+import { kick } from "@/lib/jobs";
 import { CATEGORY_NAMES, LOOKS, REVIEW_TAGS } from "@/lib/looks";
 import { HOME_TZ } from "@/lib/market";
+import { dropUnpaid, settlePayment, skipDeposit, startPayment } from "@/lib/payments";
+import { dropPhotos, keepPhoto, PhotoError, shrink } from "@/lib/photos";
 import { addDays, isDate, today } from "@/lib/time";
 
 export type FormState = { error?: string; ok?: string };
@@ -40,15 +45,42 @@ export async function book(_: FormState, form: FormData): Promise<FormState> {
   const [salon] = await db.select().from(salons).where(eq(salons.slug, v.salon));
   if (!salon) return { error: "That salon isn’t on SaloonBooking any more." };
   const [me] = await db.update(users).set({ name: about.data.name, phone: about.data.phone }).where(eq(users.id, user.id)).returning();
-  let ref: string;
+  let made: Booking;
   try {
-    ref = (await createBooking(db, { salon, serviceIds: v.services, stylistId: v.stylist, date: v.date, start: v.start, note: about.data.note, source: form.get("via") === "link" ? "link" : "search", user: me })).ref;
+    made = await createBooking(db, { salon, serviceIds: v.services, stylistId: v.stylist, date: v.date, start: v.start, note: about.data.note, source: form.get("via") === "link" ? "link" : "search", user: me, deposit: paymentsOn() && salon.takesDeposits });
   } catch (e) {
     if (e instanceof BookingError) return { error: e.message };
     throw e;
   }
+  let pay = "";
+  if (made.status === "unpaid")
+    try {
+      pay = await startPayment(db, made, salon, me);
+    } catch (e) {
+      console.error("Payment page failed, booking without a deposit:", (e as Error).message);
+      await skipDeposit(db, made, salon);
+    }
   revalidatePath("/", "layout");
-  redirect(`/bookings/${ref}?new=1`);
+  kick();
+  redirect(pay || `/bookings/${made.ref}?new=1`);
+}
+
+/** Gives up a visit that was never paid for. */
+export async function dropMine(form: FormData) {
+  const { db, booking, salon } = await mine(form.get("ref"));
+  if (booking.status === "unpaid") await dropUnpaid(db, booking);
+  revalidatePath("/", "layout");
+  redirect(`/salons/${salon.slug}/book?services=${booking.serviceIds.join(",")}`);
+}
+
+/** Coming back from the payment page. Asks Stripe right away instead of waiting for its message. */
+export async function checkPayment(sessionId: string) {
+  const user = await requireUser("/bookings");
+  const db = await getDb();
+  const [own] = await db.select({ id: payments.id }).from(payments).innerJoin(bookings, eq(bookings.id, payments.bookingId)).where(and(eq(payments.sessionId, String(sessionId)), eq(bookings.userId, user.id)));
+  if (!own) return;
+  await settlePayment(db, sessionId).catch((e) => console.error("Payment check failed:", (e as Error).message));
+  kick();
 }
 
 async function mine(ref: unknown) {
@@ -72,6 +104,7 @@ export async function cancelMine(_: FormState, form: FormData): Promise<FormStat
     throw e;
   }
   revalidatePath("/", "layout");
+  kick();
   redirect("/bookings");
 }
 
@@ -86,6 +119,7 @@ export async function moveMine(_: FormState, form: FormData): Promise<FormState>
     throw e;
   }
   revalidatePath("/", "layout");
+  kick();
   redirect(`/bookings/${booking.ref}`);
 }
 
@@ -116,7 +150,7 @@ export async function joinWaitlist(_: FormState, form: FormData): Promise<FormSt
   if (already.length) return { ok: "You’re already on this list. It’s in My bookings." };
   await db.insert(waitlist).values({ salonId: row.salon.id, userId: user.id, serviceId: service, day: date, fromMin: from, toMin: to });
   revalidatePath("/bookings");
-  return { ok: "You’re on the list. If a piece opens up, it appears in My bookings." };
+  return { ok: "You’re on the list. If a piece opens up, you’ll hear from us, and it appears in My bookings." };
 }
 
 export async function leaveWaitlist(form: FormData) {
@@ -138,6 +172,7 @@ export async function answer(_: FormState, form: FormData): Promise<FormState> {
     throw e;
   }
   revalidatePath("/", "layout");
+  kick();
   redirect(ref ? `/bookings/${ref}?new=1` : "/bookings");
 }
 
@@ -162,7 +197,7 @@ export async function saveHair(_: FormState, form: FormData): Promise<FormState>
 export async function savePrefs(_: FormState, form: FormData): Promise<FormState> {
   const user = await requireUser();
   const on = (k: string) => form.get(k) === "on";
-  await (await getDb()).update(users).set({ prefs: { reminders: on("reminders"), waitlist: on("waitlist"), trim: on("trim"), offers: on("offers") } }).where(eq(users.id, user.id));
+  await (await getDb()).update(users).set({ prefs: { reminders: on("reminders"), waitlist: on("waitlist"), trim: on("trim") } }).where(eq(users.id, user.id));
   revalidatePath("/you");
   return { ok: "Saved." };
 }
@@ -192,4 +227,66 @@ export async function listSalon(_: FormState, form: FormData): Promise<FormState
     if (!user.name) await tx.update(users).set({ name: yourName }).where(eq(users.id, user.id));
   });
   redirect("/panel");
+}
+
+export async function startChat(form: FormData) {
+  const slug = text(80).parse(String(form.get("salon")));
+  const user = await requireUser(`/salons/${encodeURIComponent(slug)}`);
+  const db = await getDb();
+  const [salon] = await db.select().from(salons).where(and(eq(salons.slug, slug), eq(salons.status, "live")));
+  if (!salon) redirect("/messages");
+  redirect(`/messages/${await openChat(db, salon.id, user.id)}`);
+}
+
+export async function sendMessage(_: FormState, form: FormData): Promise<FormState> {
+  const user = await requireUser("/messages");
+  const m = z.object({ id: z.uuid(), body: text(2000).min(1) }).safeParse(Object.fromEntries(form));
+  if (!m.success) return { error: "Write something first." };
+  try {
+    await say(await getDb(), m.data.id, { userId: user.id }, m.data.body);
+  } catch (e) {
+    if (e instanceof ChatError) return { error: e.message };
+    throw e;
+  }
+  kick();
+  revalidatePath("/messages", "layout");
+  return { ok: "Sent." };
+}
+
+export async function savePhoto(_: FormState, form: FormData): Promise<FormState> {
+  const user = await requireUser();
+  const db = await getDb();
+  try {
+    const bytes = form.get("remove") ? null : await shrink(form.get("photo"), 400);
+    await db.transaction(async (tx) => {
+      const photo = bytes && (await keepPhoto(tx, { userId: user.id }, bytes));
+      await tx.update(users).set({ photo }).where(eq(users.id, user.id));
+      await dropPhotos(tx, { userId: user.id }, [user.photo]);
+    });
+  } catch (e) {
+    if (e instanceof PhotoError) return { error: e.message };
+    throw e;
+  }
+  revalidatePath("/", "layout");
+  return { ok: "Saved." };
+}
+
+/** A stylist saying yes or no to a salon that asked them to join. The invitation has to match the email they signed in with. */
+export async function answerInvite(_: FormState, form: FormData): Promise<FormState> {
+  const user = await requireUser("/invite");
+  const id = z.uuid().safeParse(form.get("id"));
+  const db = await getDb();
+  const [invite] = id.success ? await db.select().from(stylistInvites).where(and(eq(stylistInvites.stylistId, id.data), eq(stylistInvites.email, user.email))) : [];
+  if (!invite) return { error: "That invitation isn’t open any more. Ask the salon to send a new one." };
+  const yes = form.get("join") === "yes";
+  if (yes && (await db.select().from(memberships).where(eq(memberships.userId, user.id))).length) return { error: "This email already belongs to a salon. Ask them to invite another address." };
+  await db.transaction(async (tx) => {
+    const gone = await tx.delete(stylistInvites).where(and(eq(stylistInvites.stylistId, invite.stylistId), eq(stylistInvites.email, user.email))).returning();
+    if (!yes || !gone.length) return;
+    await tx.insert(memberships).values({ userId: user.id, salonId: invite.salonId, role: "stylist", stylistId: invite.stylistId });
+    const [chair] = await tx.select().from(stylists).where(eq(stylists.id, invite.stylistId));
+    if (!user.name) await tx.update(users).set({ name: chair.name }).where(eq(users.id, user.id));
+  });
+  revalidatePath("/", "layout");
+  redirect(yes ? "/panel" : "/find");
 }

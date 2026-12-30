@@ -5,6 +5,7 @@ import { BookBoard } from "@/components/book-board";
 import { Icon } from "@/components/icon";
 import { getDb } from "@/db";
 import { currentUser } from "@/lib/auth";
+import { paymentsOn } from "@/lib/env";
 import { getSalon, openDays, workingDays } from "@/lib/market";
 import { loadChairs, loadServices } from "@/lib/schedule";
 import { addDays, isDate, today } from "@/lib/time";
@@ -29,7 +30,7 @@ export default async function Book({ params, searchParams }: PageProps<"/salons/
       <Link href={`/salons/${salon.slug}`} className="inline-flex min-h-11 items-center gap-1.5 self-start text-[15px] font-semibold text-muted hover:text-ink"><Icon name="left" size={18} />{salon.name}</Link>
       <BookBoard
         key={asked}
-        salon={{ slug: salon.slug, name: salon.name, address: salon.address, cancelHours: salon.cancelHours, openDeveloping: salon.openDeveloping, autoConfirm: salon.autoConfirm }}
+        salon={{ slug: salon.slug, name: salon.name, address: salon.address, cancelHours: salon.cancelHours, openDeveloping: salon.openDeveloping, autoConfirm: salon.autoConfirm, depositRule: paymentsOn() && salon.takesDeposits ? salon.depositRule : "none", depositCents: salon.depositCents }}
         menu={menu}
         chairs={chairs.map(({ id, name, title, photo, serviceIds }) => ({ id, name, title, photo, serviceIds }))}
         days={days}

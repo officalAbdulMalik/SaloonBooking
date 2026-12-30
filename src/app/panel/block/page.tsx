@@ -4,7 +4,7 @@ import { Head } from "@/components/shell";
 import { ActionForm, Submit } from "@/components/submit";
 import { Label, LinkButton } from "@/components/ui";
 import { getDb } from "@/db";
-import { requireSalon } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { nowIn } from "@/lib/panel";
 import { loadChairs } from "@/lib/schedule";
 import { isDate } from "@/lib/time";
@@ -12,10 +12,10 @@ import { isDate } from "@/lib/time";
 export const metadata: Metadata = { title: "Block time" };
 
 export default async function Block({ searchParams }: PageProps<"/panel/block">) {
-  const { salon } = await requireSalon();
+  const { salon, stylistId } = await requireStaff();
   const q = await searchParams;
-  const chairs = await loadChairs(await getDb(), [salon.id]);
-  const off = q.back === "team";
+  const chairs = (await loadChairs(await getDb(), [salon.id])).filter((c) => !stylistId || c.id === stylistId);
+  const off = q.back === "team" && !stylistId;
   const date = isDate(q.date) ? q.date : nowIn(salon).date;
   return (
     <>

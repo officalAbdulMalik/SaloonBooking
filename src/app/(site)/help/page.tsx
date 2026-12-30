@@ -12,8 +12,8 @@ export const metadata: Metadata = { title: "Help and contact" };
 const Q = [
   ["I need to move or cancel", "Open My bookings, choose the visit and take another open piece. If you’re past the salon’s cut-off, call them directly. The number is on the booking."],
   ["I’m not sure my booking went through", "Check My bookings. If the visit says Confirmed, the chair is yours."],
-  ["When do I pay?", "At the salon, on the day. Nothing is taken when you book."],
-  ["How does the waitlist work?", "Tell us the hours you could make. When a gap opens it shows in My bookings with a button to take it, and nobody else can book it while you decide."],
+  ["When do I pay?", "At the salon, on the day. Some salons ask for a deposit on longer visits. You see it before you book, it comes off your total, and you get it back if you cancel in time."],
+  ["How does the waitlist work?", "Tell us the hours you could make. When a gap opens we email you, and it shows in My bookings with a button to take it, and nobody else can book it while you decide."],
   ["Change my name or number", "Go to your profile and edit your details. Salons you’ve booked see the new ones the next time you book."],
 ];
 

@@ -6,6 +6,7 @@ import {
   bookings,
   chairTime,
   clients,
+  payments,
   platformSettings,
   salons,
   services,
@@ -17,12 +18,15 @@ import {
   type Service,
   type User,
 } from "@/db/schema";
-import { busySpans, fitsAt, partsOf, totalMin, type Part } from "./availability";
+import { busySpans, depositFor, fitsAt, partsOf, totalMin, type Part } from "./availability";
+import { emailWaitlistOffer, tell } from "./notices";
 import { canDo, dayKey, earliest, loadChairs, loadDays, startsFor } from "./schedule";
 import { toInstant, toLocal } from "./time";
 
 /** A problem the person can do something about. Its message is written for them. */
 export class BookingError extends Error {}
+/** How long an unpaid visit keeps its time. Stripe’s payment pages stay open for at least 30 minutes. */
+export const PAY_MINUTES = 35;
 const TAKEN = "Someone just took that time. Pick another open piece.";
 
 const LETTERS = "23456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -39,11 +43,6 @@ async function orTaken<T>(work: Promise<T>): Promise<T> {
     if (isOverlap(e)) throw new BookingError(TAKEN);
     throw e;
   }
-}
-
-export function depositFor(salon: Pick<Salon, "depositRule" | "depositCents">, minutes: number, total: number) {
-  if (salon.depositRule === "none" || (salon.depositRule === "long" && minutes <= 90)) return 0;
-  return Math.min(salon.depositCents, total);
 }
 
 export function describe(picked: Service[]) {
@@ -94,6 +93,8 @@ export type NewBooking = {
   /** Either a signed-in customer, or someone the salon wrote in at the desk. */
   user?: User;
   walkIn?: { clientId?: string; name: string; phone: string };
+  /** Ask for the salon’s deposit. The visit then holds its time as unpaid until the money arrives. */
+  deposit?: boolean;
 };
 
 export async function createBooking(db: Db, b: NewBooking, now = new Date()): Promise<Booking> {
@@ -131,6 +132,7 @@ async function insertBooking(tx: Tx, b: NewBooking, now: Date): Promise<Booking>
   }
 
   const total = picked.reduce((n, s) => n + s.priceCents, 0);
+  const deposit = b.user && b.deposit ? depositFor(salon, minutes, total) : 0;
   const [row] = await tx
     .insert(bookings)
     .values({
@@ -146,13 +148,15 @@ async function insertBooking(tx: Tx, b: NewBooking, now: Date): Promise<Booking>
       startsAt: toInstant(b.date, b.start, salon.timezone),
       endsAt: toInstant(b.date, b.start + minutes, salon.timezone),
       totalCents: total,
-      depositCents: b.user ? depositFor(salon, minutes, total) : 0,
-      status: b.user && !salon.autoConfirm && b.source !== "waitlist" ? "pending" : "confirmed",
+      depositCents: deposit,
+      payBy: deposit ? new Date(now.getTime() + PAY_MINUTES * 60000) : null,
+      status: deposit ? "unpaid" : b.user && !salon.autoConfirm && b.source !== "waitlist" ? "pending" : "confirmed",
       source: b.source,
       note: b.note ?? "",
     })
     .returning();
   await hold(tx, chair.id, b.date, b.start, parts, salon, { bookingId: row.id });
+  if (b.user && !deposit) await tell(tx, "booked", row.id, salon, "customer");
   return row;
 }
 
@@ -189,6 +193,7 @@ export async function moveBooking(
         })
         .where(eq(bookings.id, booking.id));
       await hold(tx, stylistId, date, start, booking.parts, salon, { bookingId: booking.id });
+      await tell(tx, "moved", booking.id, salon, by);
     }),
   );
   await offerGaps(db, salon, old.date, now);
@@ -197,13 +202,30 @@ export async function moveBooking(
 export async function cancelBooking(db: Db, booking: Booking, salon: Salon, by: "customer" | "salon", now = new Date()) {
   if (!isUpcoming(booking, now)) throw new BookingError("This booking can’t be cancelled any more.");
   await db.transaction(async (tx) => {
-    await tx
+    const late = by === "customer" && !freeToChange(booking, salon, now);
+    const done = await tx
       .update(bookings)
-      .set({ status: "cancelled", lateCancel: by === "customer" && !freeToChange(booking, salon, now) })
-      .where(eq(bookings.id, booking.id));
+      .set({ status: "cancelled", lateCancel: late })
+      .where(and(eq(bookings.id, booking.id), inArray(bookings.status, ["confirmed", "pending"])))
+      .returning();
+    if (!done.length) throw new BookingError("This booking can’t be cancelled any more.");
+    // A request the salon never accepted always gets its deposit back.
+    const kept = late && booking.status === "confirmed" ? await paidFor(tx, booking.id) : 0;
+    const refund = kept ? 0 : await owe(tx, [booking.id]);
+    await tell(tx, "cancelled", booking.id, salon, by, { refund, kept });
     await tx.delete(chairTime).where(eq(chairTime.bookingId, booking.id));
   });
   await offerGaps(db, salon, toLocal(booking.startsAt, salon.timezone).date, now);
+}
+
+async function paidFor(tx: Tx, bookingId: string) {
+  const [p] = await tx.select().from(payments).where(and(eq(payments.bookingId, bookingId), eq(payments.status, "paid")));
+  return p?.cents ?? 0;
+}
+/** Marks deposits to go back. The refund itself is sent afterwards, and tried again until it works. */
+async function owe(tx: Tx, bookingIds: string[]) {
+  const rows = await tx.update(payments).set({ status: "refund_due", updatedAt: new Date() }).where(and(inArray(payments.bookingId, bookingIds), eq(payments.status, "paid"))).returning();
+  return rows.reduce((n, p) => n + p.cents, 0);
 }
 
 /** Offers open time on this date to people waiting for it, first come first served, and holds it while they decide. */
@@ -243,7 +265,10 @@ export async function offerGaps(db: Db, salon: Salon, date: string, now = new Da
           })
           .where(and(eq(waitlist.id, w.id), eq(waitlist.status, "waiting")))
           .returning();
-        if (mine.length) await hold(tx, found.c.id, date, found.start, parts, salon, { waitlistId: w.id });
+        if (mine.length) {
+          await hold(tx, found.c.id, date, found.start, parts, salon, { waitlistId: w.id });
+          await emailWaitlistOffer(tx, mine[0], salon, service.name);
+        }
         offered += mine.length;
       });
     } catch (e) {
@@ -253,10 +278,22 @@ export async function offerGaps(db: Db, salon: Salon, date: string, now = new Da
   return offered;
 }
 
-/** Visits nobody closed by hand count as finished once their time is up, and unanswered requests lapse. */
+/** Visits nobody closed by hand count as finished once their time is up, unanswered requests lapse, and unpaid visits let go of their time. */
 async function settleVisits(db: Db, now: Date) {
   await db.update(bookings).set({ status: "done" }).where(and(inArray(bookings.status, ["confirmed", "arrived"]), lt(bookings.endsAt, now)));
-  await db.update(bookings).set({ status: "cancelled" }).where(and(eq(bookings.status, "pending"), lt(bookings.startsAt, now)));
+  await db.transaction(async (tx) => {
+    const lapsed = await tx.update(bookings).set({ status: "cancelled" }).where(and(eq(bookings.status, "pending"), lt(bookings.startsAt, now))).returning();
+    if (lapsed.length) await owe(tx, lapsed.map((b) => b.id));
+  });
+  const unpaid = await db.transaction(async (tx) => {
+    const rows = await tx.update(bookings).set({ status: "cancelled", payBy: null }).where(and(eq(bookings.status, "unpaid"), lt(bookings.payBy, now))).returning();
+    if (rows.length) await tx.delete(chairTime).where(inArray(chairTime.bookingId, rows.map((b) => b.id)));
+    return rows;
+  });
+  for (const b of unpaid) {
+    const [salon] = await db.select().from(salons).where(eq(salons.id, b.salonId));
+    await offerGaps(db, salon, toLocal(b.startsAt, salon.timezone).date, now);
+  }
 }
 
 /** Lets go of offers nobody answered in time and passes the gap to the next person. */

@@ -20,6 +20,7 @@ const PATHS = {
   star: <path d="M12 4l2.400 5.200 5.600.6-4.200 3.800 1.200 5.600L12 16.300 7 19.200l1.200-5.600L4 9.800l5.600-.6z" />,
   phone: <path d="M6 4h3l1.500 5-2 1.500a11 11 0 0 0 5 5l1.500-2 5 1.500v3a2 2 0 0 1-2 2A15 15 0 0 1 4 6a2 2 0 0 1 2-2z" />,
   mail: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 7l9 7 9-7" /></>,
+  chat: <path d="M4 5h16v11H11l-5 4v-4H4z" />,
   out: <path d="M14 5H6v14h8M10 12h11M17 8l4 4-4 4" />,
 };
 export type IconName = keyof typeof PATHS;

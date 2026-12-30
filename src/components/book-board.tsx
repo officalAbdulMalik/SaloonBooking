@@ -3,8 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { book, joinWaitlist } from "@/actions/customer";
-import type { Service } from "@/db/schema";
-import { partsOf, totalMin } from "@/lib/availability";
+import type { Salon, Service } from "@/db/schema";
+import { depositFor, partsOf, totalMin } from "@/lib/availability";
 import type { OpenDay } from "@/lib/market";
 import { clock, length, longDay, money, shortDay } from "@/lib/time";
 import { Icon } from "./icon";
@@ -16,7 +16,7 @@ import { WindowSlider } from "./window-slider";
 
 type ChairInfo = { id: string; name: string; title: string; photo: string | null; serviceIds: string[] };
 type Props = {
-  salon: { slug: string; name: string; address: string; cancelHours: number; openDeveloping: boolean; autoConfirm: boolean };
+  salon: { slug: string; name: string; address: string; cancelHours: number; openDeveloping: boolean; autoConfirm: boolean; depositRule: Salon["depositRule"]; depositCents: number };
   menu: Service[];
   chairs: ChairInfo[];
   days: OpenDay[];
@@ -43,6 +43,7 @@ export function BookBoard({ salon, menu, chairs, days, last, me, initial, viaLin
   const parts = partsOf(chosen);
   const minutes = totalMin(parts);
   const total = chosen.reduce((n, s) => n + s.priceCents, 0);
+  const deposit = depositFor(salon, minutes, total);
   const day = days.find((d) => d.date === date);
   const rows = chairs
     .filter((c) => picked.length > 0 && picked.every((s) => c.serviceIds.includes(s)))
@@ -90,8 +91,9 @@ export function BookBoard({ salon, menu, chairs, days, last, me, initial, viaLin
               <p className="text-muted">{salon.name}, {salon.address}</p>
             </div>
             {lines}
-            <p className="rounded-lg bg-pale px-4 py-3 text-[15px] text-deep"><strong>Pay at the salon.</strong> Nothing is taken now.</p>
-            <Submit className="min-h-[50px] w-full" busy="Booking…">Book it</Submit>
+            <p className="rounded-lg bg-pale px-4 py-3 text-[15px] text-deep">{deposit ? <><strong>{money(deposit)} deposit now,</strong> then {money(total - deposit)} at the salon. You get it back if you cancel at least {salon.cancelHours} hours before.</> : <><strong>Pay at the salon.</strong> Nothing is taken now.</>}</p>
+            <Submit className="min-h-[50px] w-full" busy="Booking…">{deposit ? `Pay ${money(deposit)} and book` : "Book it"}</Submit>
+            <p className="text-sm text-muted">By booking you agree to our <a href="/terms" target="_blank" className="underline underline-offset-2">terms</a> and <a href="/privacy" target="_blank" className="underline underline-offset-2">privacy policy</a>.</p>
             <p className="text-[15px] text-muted">Free to move or cancel until {salon.cancelHours} hours before.{salon.autoConfirm ? "" : " The salon confirms each booking, usually the same day."}</p>
           </aside>
         </ActionForm>
@@ -173,7 +175,7 @@ function Waitlist({ slug, service, date }: { slug: string; service: Service; dat
   const [win, setWin] = useState({ from: 720, to: 1020 });
   return (
     <ActionForm action={joinWaitlist} label="Join the waitlist" className="flex flex-col items-start gap-4 pb-4">
-      <p className="text-muted">Tell us when you could come for {service.name.toLowerCase()} on {longDay(date)}. If a piece opens up, it appears in My bookings and is held for you for a few minutes.</p>
+      <p className="text-muted">Tell us when you could come for {service.name.toLowerCase()} on {longDay(date)}. If a piece opens up, we email you and hold it for a few minutes. It shows in My bookings too.</p>
       <input type="hidden" name="salon" value={slug} />
       <input type="hidden" name="service" value={service.id} />
       <input type="hidden" name="date" value={date} />

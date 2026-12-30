@@ -5,10 +5,16 @@ import { redirect } from "next/navigation";
 import { and, count, eq, gt, inArray, isNull, lt, max } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { bookings, chairTime, clients, reviews, salons, services, stylistHours, stylists, stylistServices, type BookingStatus, type Salon } from "@/db/schema";
-import { requireSalon } from "@/lib/auth";
+import { bookings, chairTime, clients, memberships, reviews, salons, services, stylistHours, stylistInvites, stylists, stylistServices, type BookingStatus, type Salon } from "@/db/schema";
+import { requireSalon, requireStaff } from "@/lib/auth";
 import { BookingError, cancelBooking, createBooking, moveBooking, offerGaps } from "@/lib/booking";
+import { ChatError, openChat, say } from "@/lib/chat";
+import { paymentsOn, siteUrl } from "@/lib/env";
+import { kick } from "@/lib/jobs";
 import { CATEGORY_NAMES } from "@/lib/looks";
+import { enqueue, tell } from "@/lib/notices";
+import { dropPhotos, keepPhoto, PhotoError, shrink } from "@/lib/photos";
+import { accountLink, canReceive, createAccount } from "@/lib/stripe";
 import { addDays, daysBetween, isDate, toInstant, toLocal } from "@/lib/time";
 
 type State = { error?: string; ok?: string };
@@ -17,7 +23,10 @@ const day = z.string().refine(isDate);
 const money = z.coerce.number().min(0).max(100000).transform((n) => Math.round(n * 100));
 const clockIn = z.string().regex(/^\d{2}:\d{2}$/).transform((s) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3))).pipe(z.number().max(1439));
 const read = (form: FormData) => Object.fromEntries(form);
-const fresh = () => revalidatePath("/", "layout");
+const fresh = () => {
+  revalidatePath("/", "layout");
+  kick();
+};
 
 /** Runs booking work and turns the problems a person can fix into a message on the form. */
 async function said(work: () => Promise<unknown>): Promise<string | undefined> {
@@ -29,13 +38,15 @@ async function said(work: () => Promise<unknown>): Promise<string | undefined> {
   }
 }
 
+/** The visit on the form, if it is this salon’s and, for a stylist, in their own chair. */
 async function visit(form: FormData) {
-  const { salon } = await requireSalon();
+  const { salon, stylistId } = await requireStaff();
   const db = await getDb();
-  const [booking] = await db.select().from(bookings).where(and(eq(bookings.ref, String(form.get("ref"))), eq(bookings.salonId, salon.id)));
-  return { salon, db, booking };
+  const [booking] = await db.select().from(bookings).where(and(eq(bookings.ref, String(form.get("ref"))), eq(bookings.salonId, salon.id), stylistId ? eq(bookings.stylistId, stylistId) : undefined));
+  return { salon, db, booking, stylistId };
 }
 
+const OWN = "You can only change your own chair.";
 const FROM: Record<string, BookingStatus[]> = { confirmed: ["pending"], arrived: ["confirmed", "pending"], done: ["arrived", "confirmed"], no_show: ["confirmed", "arrived", "done"] };
 
 export async function setVisit(_: State, form: FormData): Promise<State> {
@@ -49,7 +60,10 @@ export async function setVisit(_: State, form: FormData): Promise<State> {
   }
   if (!Object.hasOwn(FROM, to) || !FROM[to].includes(booking.status)) return { error: "This visit has already changed. Refresh the page." };
   if (to === "no_show" && booking.startsAt > new Date()) return { error: "You can mark a no-show once their start time has passed." };
-  await db.update(bookings).set({ status: to as BookingStatus }).where(and(eq(bookings.id, booking.id), eq(bookings.status, booking.status)));
+  await db.transaction(async (tx) => {
+    const done = await tx.update(bookings).set({ status: to as BookingStatus }).where(and(eq(bookings.id, booking.id), eq(bookings.status, booking.status))).returning();
+    if (done.length && to === "confirmed") await tell(tx, "confirmed", booking.id, salon, "salon");
+  });
   if (to === "no_show") {
     await db.delete(chairTime).where(eq(chairTime.bookingId, booking.id));
     await offerGaps(db, salon, toLocal(booking.startsAt, salon.timezone).date);
@@ -59,9 +73,10 @@ export async function setVisit(_: State, form: FormData): Promise<State> {
 }
 
 export async function moveVisit(_: State, form: FormData): Promise<State> {
-  const { salon, db, booking } = await visit(form);
+  const { salon, db, booking, stylistId } = await visit(form);
   const to = z.object({ date: day, start: z.coerce.number().int().min(0).max(1439), stylist: z.uuid() }).safeParse(read(form));
   if (!booking || !to.success) return { error: "Pick a new time first." };
+  if (stylistId && to.data.stylist !== stylistId) return { error: OWN };
   const error = await said(() => moveBooking(db, { booking, salon, date: to.data.date, start: to.data.start, stylistId: to.data.stylist, by: "salon" }));
   if (error) return { error };
   fresh();
@@ -69,12 +84,13 @@ export async function moveVisit(_: State, form: FormData): Promise<State> {
 }
 
 export async function deskBooking(_: State, form: FormData): Promise<State> {
-  const { salon } = await requireSalon();
+  const { salon, stylistId } = await requireStaff();
   const b = z
     .object({ services: z.string().transform((s) => s.split(",")).pipe(z.array(z.uuid()).min(1).max(6)), stylist: z.uuid(), date: day, start: z.coerce.number().int().min(0).max(1439), client: z.union([z.literal(""), z.uuid()]), name: text(80), phone: text(30), note: text(500) })
     .safeParse(read(form));
   if (!b.success) return { error: "Add a service and pick a start time." };
   const v = b.data;
+  if (stylistId && v.stylist !== stylistId) return { error: OWN };
   if (!v.client && v.name.length < 2) return { error: "Choose a client or type a new name." };
   const now = toLocal(new Date(), salon.timezone);
   if (v.date < now.date || (v.date === now.date && v.start < now.min - 15)) return { error: "Pick a time that hasn’t passed." };
@@ -88,10 +104,11 @@ export async function deskBooking(_: State, form: FormData): Promise<State> {
 }
 
 export async function blockTime(_: State, form: FormData): Promise<State> {
-  const { salon } = await requireSalon();
+  const { salon, stylistId } = await requireStaff();
   const b = z.object({ stylist: z.uuid(), date: day, until: z.union([z.literal(""), day]), from: clockIn, to: clockIn, reason: text(80) }).safeParse(read(form));
   if (!b.success) return { error: "Fill in who, the day and the hours." };
   const v = b.data;
+  if (stylistId && v.stylist !== stylistId) return { error: OWN };
   const last = v.until || v.date;
   const whole = form.get("whole") === "on";
   if (last < v.date || daysBetween(v.date, last) > 60) return { error: "The last day needs to be within two months of the first." };
@@ -110,15 +127,15 @@ export async function blockTime(_: State, form: FormData): Promise<State> {
     return { error: `${chair.name} was just booked in those hours. Move that first.` };
   }
   fresh();
-  redirect(form.get("back") === "team" ? "/panel/team" : `/panel/calendar?date=${v.date}`);
+  redirect(form.get("back") === "team" && !stylistId ? "/panel/team" : `/panel/calendar?date=${v.date}`);
 }
 
 export async function unblock(form: FormData) {
-  const { salon } = await requireSalon();
+  const { salon, stylistId } = await requireStaff();
   const db = await getDb();
   const id = z.uuid().safeParse(form.get("id"));
   if (!id.success) return;
-  const mine = db.select({ id: stylists.id }).from(stylists).where(eq(stylists.salonId, salon.id));
+  const mine = db.select({ id: stylists.id }).from(stylists).where(and(eq(stylists.salonId, salon.id), stylistId ? eq(stylists.id, stylistId) : undefined));
   await db.delete(chairTime).where(and(eq(chairTime.id, id.data), isNull(chairTime.bookingId), isNull(chairTime.waitlistId), inArray(chairTime.stylistId, mine)));
   fresh();
 }
@@ -221,9 +238,15 @@ export async function removeStylist(_: State, form: FormData): Promise<State> {
   const id = z.uuid().safeParse(form.get("id"));
   if (!id.success) return { error: "That person isn’t on your team." };
   const db = await getDb();
-  const [{ n }] = await db.select({ n: count() }).from(bookings).where(and(eq(bookings.stylistId, id.data), eq(bookings.salonId, salon.id), gt(bookings.endsAt, new Date()), inArray(bookings.status, ["pending", "confirmed", "arrived"])));
+  const [{ n }] = await db.select({ n: count() }).from(bookings).where(and(eq(bookings.stylistId, id.data), eq(bookings.salonId, salon.id), gt(bookings.endsAt, new Date()), inArray(bookings.status, ["unpaid", "pending", "confirmed", "arrived"])));
   if (n) return { error: `They still have ${n} ${n === 1 ? "visit" : "visits"} coming up. Move or cancel those first.` };
-  await db.update(stylists).set({ active: false }).where(and(eq(stylists.id, id.data), eq(stylists.salonId, salon.id)));
+  await db.transaction(async (tx) => {
+    const gone = await tx.update(stylists).set({ active: false }).where(and(eq(stylists.id, id.data), eq(stylists.salonId, salon.id))).returning();
+    if (!gone.length) return;
+    // Their login stops working the moment they leave the team.
+    await tx.delete(memberships).where(eq(memberships.stylistId, id.data));
+    await tx.delete(stylistInvites).where(eq(stylistInvites.stylistId, id.data));
+  });
   fresh();
   redirect("/panel/team");
 }
@@ -254,4 +277,135 @@ export async function reportReview(_: State, form: FormData): Promise<State> {
   await (await getDb()).update(reviews).set({ status: "reported", reportReason: r.data.reason }).where(and(eq(reviews.id, r.data.id), eq(reviews.salonId, salon.id), eq(reviews.status, "live")));
   fresh();
   return { ok: "Reported. It stays up until someone has looked at it." };
+}
+
+export async function chatWith(form: FormData) {
+  const { salon } = await requireSalon();
+  const id = z.uuid().safeParse(form.get("client"));
+  const db = await getDb();
+  const [client] = id.success ? await db.select().from(clients).where(and(eq(clients.id, id.data), eq(clients.salonId, salon.id))) : [];
+  if (!client?.userId) redirect("/panel/messages");
+  redirect(`/panel/messages?id=${await openChat(db, salon.id, client.userId)}`);
+}
+
+export async function reply(_: State, form: FormData): Promise<State> {
+  const { salon } = await requireSalon();
+  const m = z.object({ id: z.uuid(), body: text(2000).min(1) }).safeParse(read(form));
+  if (!m.success) return { error: "Write something first." };
+  try {
+    await say(await getDb(), m.data.id, { salonId: salon.id }, m.data.body);
+  } catch (e) {
+    if (e instanceof ChatError) return { error: e.message };
+    throw e;
+  }
+  fresh();
+  return { ok: "Sent." };
+}
+
+const GALLERY = 6;
+/** Swaps, adds or removes one of the salon’s photos: its cover, its gallery, or somebody on the team. */
+export async function salonPhoto(_: State, form: FormData): Promise<State> {
+  const { salon } = await requireSalon();
+  const owner = { salonId: salon.id };
+  const spot = String(form.get("spot"));
+  const remove = form.get("remove") ? String(form.get("remove")) : null;
+  const db = await getDb();
+  try {
+    const bytes = remove ? null : await shrink(form.get("photo"), spot === "cover" || spot === "gallery" ? 1600 : 800);
+    const error = await db.transaction(async (tx) => {
+      const [now] = await tx.select().from(salons).where(eq(salons.id, salon.id)).for("update");
+      if (spot === "cover") {
+        await tx.update(salons).set({ photo: bytes && (await keepPhoto(tx, owner, bytes)) }).where(eq(salons.id, salon.id));
+        await dropPhotos(tx, owner, [now.photo]);
+      } else if (spot === "gallery") {
+        if (bytes && now.gallery.length >= GALLERY) return `You can show ${GALLERY} photos. Remove one first.`;
+        await tx.update(salons).set({ gallery: bytes ? [...now.gallery, await keepPhoto(tx, owner, bytes)] : now.gallery.filter((g) => g !== remove) }).where(eq(salons.id, salon.id));
+        if (remove && now.gallery.includes(remove)) await dropPhotos(tx, owner, [remove]);
+      } else {
+        const id = z.uuid().safeParse(spot);
+        const [person] = id.success ? await tx.select().from(stylists).where(and(eq(stylists.id, id.data), eq(stylists.salonId, salon.id))) : [];
+        if (!person) return "That person isn’t on your team.";
+        await tx.update(stylists).set({ photo: bytes && (await keepPhoto(tx, owner, bytes)) }).where(eq(stylists.id, person.id));
+        await dropPhotos(tx, owner, [person.photo]);
+      }
+    });
+    if (error) return { error };
+  } catch (e) {
+    if (e instanceof PhotoError) return { error: e.message };
+    throw e;
+  }
+  fresh();
+  return { ok: "Saved." };
+}
+
+/** Asks someone on the team to use their own login. They join by signing in with this email and saying yes. */
+export async function inviteStylist(_: State, form: FormData): Promise<State> {
+  const { salon } = await requireSalon();
+  const f = z.object({ id: z.uuid(), email: text(200).toLowerCase().email() }).safeParse(read(form));
+  if (!f.success) return { error: "Check the email address." };
+  const db = await getDb();
+  const [chair] = await db.select().from(stylists).where(and(eq(stylists.id, f.data.id), eq(stylists.salonId, salon.id), eq(stylists.active, true)));
+  if (!chair) return { error: "That person isn’t on your team." };
+  if ((await db.select().from(memberships).where(eq(memberships.stylistId, chair.id))).length) return { error: `${chair.name} already has a login.` };
+  await db.transaction(async (tx) => {
+    await tx.insert(stylistInvites).values({ stylistId: chair.id, salonId: salon.id, email: f.data.email }).onConflictDoUpdate({ target: stylistInvites.stylistId, set: { email: f.data.email } });
+    await enqueue(tx, { key: `invite:${chair.id}:${f.data.email}:${toLocal(new Date(), "UTC").date}`, to: f.data.email, subject: `${salon.name} invited you to SaloonBooking`, body: `${salon.name} would like you to see and look after your own calendar, ${chair.name}.\n\nSign in with this email address to join. If you don’t know them, ignore this.`, path: "/sign-in?next=/invite", label: "Join the team" });
+  });
+  fresh();
+  return { ok: `Invited. They join by signing in with ${f.data.email}.` };
+}
+
+export async function endLogin(form: FormData) {
+  const { salon } = await requireSalon();
+  const id = z.uuid().safeParse(form.get("id"));
+  if (!id.success) return;
+  const db = await getDb();
+  await db.delete(memberships).where(and(eq(memberships.stylistId, id.data), eq(memberships.salonId, salon.id)));
+  await db.delete(stylistInvites).where(and(eq(stylistInvites.stylistId, id.data), eq(stylistInvites.salonId, salon.id)));
+  fresh();
+}
+
+export async function saveDeposit(_: State, form: FormData): Promise<State> {
+  const { salon } = await requireSalon();
+  const d = z.object({ depositRule: z.enum(["none", "long", "all"]), amount: z.coerce.number().min(1).max(500).transform((n) => Math.round(n * 100)) }).safeParse(read(form));
+  if (!d.success) return { error: "The deposit needs to be between $1 and $500." };
+  await (await getDb()).update(salons).set({ depositRule: d.data.depositRule, depositCents: d.data.amount }).where(eq(salons.id, salon.id));
+  fresh();
+  return { ok: "Saved." };
+}
+
+/** Sends the owner to Stripe, which checks who they are and where to pay them. We never see those details. */
+export async function connectStripe(_: State, form: FormData): Promise<State> {
+  const { salon, user } = await requireSalon();
+  const country = z.string().regex(/^[a-z]{2}$/).safeParse(form.get("country"));
+  if (!paymentsOn()) return { error: "Online payments aren’t switched on yet." };
+  let url: string;
+  try {
+    let account = salon.stripeAccount;
+    if (!account) {
+      if (!country.success) return { error: "Choose the country your bank account is in." };
+      account = (await createAccount({ salonId: salon.id, name: salon.name, email: user.email, country: country.data })).id;
+      await (await getDb()).update(salons).set({ stripeAccount: account }).where(eq(salons.id, salon.id));
+    }
+    const back = `${siteUrl()}/panel/settings?stripe=back#deposits`;
+    url = (await accountLink(account, back, back)).url;
+  } catch (e) {
+    console.error((e as Error).message);
+    return { error: "Stripe didn’t answer as expected. Try again in a few minutes." };
+  }
+  redirect(url);
+}
+
+/** Asks Stripe whether this salon can be paid yet, and remembers the answer. */
+export async function checkStripe() {
+  const { salon } = await requireSalon();
+  if (!paymentsOn() || !salon.stripeAccount) return salon.takesDeposits;
+  try {
+    const ready = await canReceive(salon.stripeAccount);
+    if (ready !== salon.takesDeposits) await (await getDb()).update(salons).set({ takesDeposits: ready }).where(eq(salons.id, salon.id));
+    return ready;
+  } catch (e) {
+    console.error((e as Error).message);
+    return salon.takesDeposits;
+  }
 }
