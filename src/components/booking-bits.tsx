@@ -21,9 +21,9 @@ export const Directions = ({ salon }: { salon: { name: string; address: string }
   </a>
 );
 
-export const CancelForm = ({ refCode, late, keeps }: { refCode: string; late: boolean; keeps?: string }) => (
+export const CancelForm = ({ refCode, late, keeps, whole }: { refCode: string; late: boolean; keeps?: string; whole?: string }) => (
   <ActionForm action={cancelMine} className="flex flex-wrap items-center gap-3">
     <input type="hidden" name="ref" value={refCode} />
-    <Submit kind="ghost" busy="Cancelling…" confirm={late ? `It’s past the salon’s cut-off, so this counts as a late cancellation${keeps ? ` and they keep your ${keeps} deposit` : ""}. Cancel anyway?` : `Cancel this booking?${keeps ? ` Your ${keeps} deposit goes back to your card.` : ""}`}>Cancel booking</Submit>
+    <Submit kind="ghost" busy="Cancelling…" confirm={late ? `It’s past the salon’s cut-off, so this counts as a late cancellation${keeps ? ` and they keep your ${keeps} deposit${whole === keeps ? "" : ". The rest goes back to your card"}` : ""}. Cancel anyway?` : `Cancel this booking?${whole ? ` Your ${whole}${whole === keeps ? " deposit" : ""} goes back to your card.` : ""}`}>Cancel booking</Submit>
   </ActionForm>
 );

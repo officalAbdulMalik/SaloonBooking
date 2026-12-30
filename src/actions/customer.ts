@@ -5,15 +5,15 @@ import { redirect } from "next/navigation";
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { bookings, contactMessages, memberships, payments, reviews, salons, saved, services, stylistInvites, stylists, users, waitlist, type Booking } from "@/db/schema";
-import { requireUser } from "@/lib/auth";
+import { bookings, contactMessages, memberships, payments, reviews, salons, saved, services, stylistInvites, stylists, tips, users, waitlist, type Booking } from "@/db/schema";
+import { appToken, requireUser } from "@/lib/auth";
 import { answerOffer, BookingError, cancelBooking, createBooking, moveBooking } from "@/lib/booking";
 import { ChatError, openChat, say } from "@/lib/chat";
 import { paymentsOn } from "@/lib/env";
 import { kick } from "@/lib/jobs";
 import { CATEGORY_NAMES, LOOKS, REVIEW_TAGS } from "@/lib/looks";
 import { HOME_TZ } from "@/lib/market";
-import { dropUnpaid, settlePayment, skipDeposit, startPayment } from "@/lib/payments";
+import { canTip, dropUnpaid, settlePayment, skipDeposit, startPayment, startTip, tipsOf } from "@/lib/payments";
 import { dropPhotos, keepPhoto, PhotoError, shrink } from "@/lib/photos";
 import { addDays, isDate, today } from "@/lib/time";
 
@@ -47,7 +47,7 @@ export async function book(_: FormState, form: FormData): Promise<FormState> {
   const [me] = await db.update(users).set({ name: about.data.name, phone: about.data.phone }).where(eq(users.id, user.id)).returning();
   let made: Booking;
   try {
-    made = await createBooking(db, { salon, serviceIds: v.services, stylistId: v.stylist, date: v.date, start: v.start, note: about.data.note, source: form.get("via") === "link" ? "link" : "search", user: me, deposit: paymentsOn() && salon.takesDeposits });
+    made = await createBooking(db, { salon, serviceIds: v.services, stylistId: v.stylist, date: v.date, start: v.start, note: about.data.note, source: form.get("via") === "link" ? "link" : "search", user: me, deposit: paymentsOn() && salon.takesDeposits, payAll: form.get("pay") === "all" });
   } catch (e) {
     if (e instanceof BookingError) return { error: e.message };
     throw e;
@@ -55,7 +55,7 @@ export async function book(_: FormState, form: FormData): Promise<FormState> {
   let pay = "";
   if (made.status === "unpaid")
     try {
-      pay = await startPayment(db, made, salon, me);
+      pay = await startPayment(db, made, salon, me, (await appToken()) ? "/app-paid" : undefined);
     } catch (e) {
       console.error("Payment page failed, booking without a deposit:", (e as Error).message);
       await skipDeposit(db, made, salon);
@@ -78,7 +78,8 @@ export async function checkPayment(sessionId: string) {
   const user = await requireUser("/bookings");
   const db = await getDb();
   const [own] = await db.select({ id: payments.id }).from(payments).innerJoin(bookings, eq(bookings.id, payments.bookingId)).where(and(eq(payments.sessionId, String(sessionId)), eq(bookings.userId, user.id)));
-  if (!own) return;
+  const [thanks] = own ? [] : await db.select({ id: tips.id }).from(tips).innerJoin(bookings, eq(bookings.id, tips.bookingId)).where(and(eq(tips.sessionId, String(sessionId)), eq(bookings.userId, user.id)));
+  if (!own && !thanks) return;
   await settlePayment(db, sessionId).catch((e) => console.error("Payment check failed:", (e as Error).message));
   kick();
 }
@@ -124,14 +125,57 @@ export async function moveMine(_: FormState, form: FormData): Promise<FormState>
 }
 
 export async function review(_: FormState, form: FormData): Promise<FormState> {
-  const { db, user, booking } = await mine(form.get("ref"));
+  const { db, user, booking, salon } = await mine(form.get("ref"));
   const r = z.object({ rating: z.coerce.number().int().min(1).max(5), body: text(1000) }).safeParse(Object.fromEntries(form));
   if (!r.success) return { error: "Choose how many stars first." };
   if (booking.status !== "done") return { error: "You can review a visit once it’s finished." };
   const tags = form.getAll("tags").map(String).filter((t) => REVIEW_TAGS.includes(t));
-  await db.insert(reviews).values({ bookingId: booking.id, salonId: booking.salonId, userId: user.id, tags, ...r.data }).onConflictDoNothing();
+  const tip = tipOn(form);
+  if (tip === null) return { error: TIP_RANGE };
+  const file = form.get("photo");
+  try {
+    const picture = file instanceof File && file.size ? await shrink(file) : null;
+    await db.transaction(async (tx) => {
+      const [kept] = await tx.insert(reviews).values({ bookingId: booking.id, salonId: booking.salonId, userId: user.id, tags, ...r.data }).onConflictDoNothing().returning();
+      if (kept && picture) await tx.update(reviews).set({ photo: await keepPhoto(tx, { userId: user.id }, picture) }).where(eq(reviews.id, kept.id));
+    });
+  } catch (e) {
+    if (e instanceof PhotoError) return { error: e.message };
+    throw e;
+  }
   revalidatePath("/", "layout");
-  return { ok: "Thank you. Your review is on the salon’s page." };
+  const pay = tip ? await openTip(db, booking, salon, user, tip) : "";
+  if (pay) redirect(pay);
+  return { ok: tip ? "Your review is up, but we couldn’t open the tip page. Nothing was taken. Try the tip again from your booking." : "Thank you. Your review is on the salon’s page." };
+}
+
+const TIP_RANGE = "A tip can be between $1 and $200.";
+/** The tip on a form, in cents. Zero when there isn't one, null when the amount makes no sense. */
+function tipOn(form: FormData) {
+  const asked = String(form.get("tip") ?? "").trim() || "0";
+  const dollars = Number(asked === "other" ? form.get("tipOther") || NaN : asked);
+  if (dollars === 0) return 0;
+  return dollars >= 1 && dollars <= 200 ? Math.round(dollars * 100) : null;
+}
+
+/** The payment page for a tip, or nothing when the salon can't take one or Stripe is down. */
+async function openTip(db: Awaited<ReturnType<typeof getDb>>, booking: Booking, salon: typeof salons.$inferSelect, user: typeof users.$inferSelect, cents: number) {
+  if (!canTip(booking, salon, (await tipsOf(db, [booking.id])).get(booking.id) ?? 0)) return null;
+  return startTip(db, booking, salon, user, cents, (await appToken()) ? "/app-paid" : undefined).catch((e) => {
+    console.error("Tip page failed:", (e as Error).message);
+    return null;
+  });
+}
+
+/** A tip on its own, for someone who has already left a review or doesn't want to. */
+export async function leaveTip(_: FormState, form: FormData): Promise<FormState> {
+  const { db, user, booking, salon } = await mine(form.get("ref"));
+  const tip = tipOn(form);
+  if (!tip) return { error: TIP_RANGE };
+  const pay = await openTip(db, booking, salon, user, tip);
+  revalidatePath("/", "layout");
+  if (pay) redirect(pay);
+  return { error: "We couldn’t open the tip page, so nothing was taken. Try again in a few minutes." };
 }
 
 export async function joinWaitlist(_: FormState, form: FormData): Promise<FormState> {
@@ -240,12 +284,14 @@ export async function startChat(form: FormData) {
 
 export async function sendMessage(_: FormState, form: FormData): Promise<FormState> {
   const user = await requireUser("/messages");
-  const m = z.object({ id: z.uuid(), body: text(2000).min(1) }).safeParse(Object.fromEntries(form));
-  if (!m.success) return { error: "Write something first." };
+  const m = z.object({ id: z.uuid(), body: text(2000) }).safeParse(Object.fromEntries(form));
+  const file = form.get("photo");
+  const picture = file instanceof File && file.size > 0;
+  if (!m.success || (!m.data.body && !picture)) return { error: "Write something first." };
   try {
-    await say(await getDb(), m.data.id, { userId: user.id }, m.data.body);
+    await say(await getDb(), m.data.id, { userId: user.id }, m.data.body, picture ? await shrink(file, 1200) : null);
   } catch (e) {
-    if (e instanceof ChatError) return { error: e.message };
+    if (e instanceof ChatError || e instanceof PhotoError) return { error: e.message };
     throw e;
   }
   kick();

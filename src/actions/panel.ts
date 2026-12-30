@@ -6,13 +6,14 @@ import { and, count, eq, gt, inArray, isNull, lt, max } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { bookings, chairTime, clients, memberships, reviews, salons, services, stylistHours, stylistInvites, stylists, stylistServices, type BookingStatus, type Salon } from "@/db/schema";
-import { requireSalon, requireStaff } from "@/lib/auth";
-import { BookingError, cancelBooking, createBooking, moveBooking, offerGaps } from "@/lib/booking";
+import { appToken, requireSalon, requireStaff } from "@/lib/auth";
+import { BookingError, cancelBooking, createBooking, keepDeposit, moveBooking, offerGaps, offerTo } from "@/lib/booking";
 import { ChatError, openChat, say } from "@/lib/chat";
 import { paymentsOn, siteUrl } from "@/lib/env";
 import { kick } from "@/lib/jobs";
 import { CATEGORY_NAMES } from "@/lib/looks";
 import { enqueue, tell } from "@/lib/notices";
+import { satWith } from "@/lib/panel";
 import { dropPhotos, keepPhoto, PhotoError, shrink } from "@/lib/photos";
 import { accountLink, canReceive, createAccount } from "@/lib/stripe";
 import { addDays, daysBetween, isDate, toInstant, toLocal } from "@/lib/time";
@@ -63,6 +64,7 @@ export async function setVisit(_: State, form: FormData): Promise<State> {
   await db.transaction(async (tx) => {
     const done = await tx.update(bookings).set({ status: to as BookingStatus }).where(and(eq(bookings.id, booking.id), eq(bookings.status, booking.status))).returning();
     if (done.length && to === "confirmed") await tell(tx, "confirmed", booking.id, salon, "salon");
+    if (done.length && to === "no_show") await keepDeposit(tx, booking.id);
   });
   if (to === "no_show") {
     await db.delete(chairTime).where(eq(chairTime.bookingId, booking.id));
@@ -150,6 +152,18 @@ export async function offerNow(_: State, form: FormData): Promise<State> {
   return n ? { ok: `Offered to ${n} ${n === 1 ? "person" : "people"}.` } : { ok: "Nobody waiting fits the open time." };
 }
 
+/** Offers one gap to one person on the waitlist. A stylist can do this for their own chair. */
+export async function offerGap(_: State, form: FormData): Promise<State> {
+  const { salon, stylistId } = await requireStaff();
+  const o = z.object({ id: z.uuid(), stylist: z.uuid(), start: z.coerce.number().int().min(0).max(1439) }).safeParse(read(form));
+  if (!o.success) return { error: "Choose who to offer it to." };
+  if (stylistId && o.data.stylist !== stylistId) return { error: OWN };
+  const error = await said(async () => offerTo(await getDb(), salon, { waitlistId: o.data.id, stylistId: o.data.stylist, start: o.data.start }));
+  if (error) return { error };
+  fresh();
+  return { ok: "Offered. It’s held for them while they decide." };
+}
+
 export async function addClient(_: State, form: FormData): Promise<State> {
   const { salon } = await requireSalon();
   const c = z.object({ name: text(80).min(2), phone: text(30), email: z.union([z.literal(""), text(200).email()]) }).safeParse(read(form));
@@ -160,9 +174,11 @@ export async function addClient(_: State, form: FormData): Promise<State> {
 }
 
 export async function saveNotes(_: State, form: FormData): Promise<State> {
-  const { salon } = await requireSalon();
+  const { salon, stylistId } = await requireStaff();
   const n = z.object({ id: z.uuid(), notes: text(4000) }).safeParse(read(form));
   if (!n.success) return { error: "That note is too long." };
+  // A stylist writes the formula for people who sit in their chair, and nobody else.
+  if (stylistId && !(await satWith(await getDb(), n.data.id, stylistId))) return { error: OWN };
   await (await getDb()).update(clients).set({ notes: n.data.notes }).where(and(eq(clients.id, n.data.id), eq(clients.salonId, salon.id)));
   fresh();
   return { ok: "Saved." };
@@ -290,12 +306,14 @@ export async function chatWith(form: FormData) {
 
 export async function reply(_: State, form: FormData): Promise<State> {
   const { salon } = await requireSalon();
-  const m = z.object({ id: z.uuid(), body: text(2000).min(1) }).safeParse(read(form));
-  if (!m.success) return { error: "Write something first." };
+  const m = z.object({ id: z.uuid(), body: text(2000) }).safeParse(read(form));
+  const file = form.get("photo");
+  const picture = file instanceof File && file.size > 0;
+  if (!m.success || (!m.data.body && !picture)) return { error: "Write something first." };
   try {
-    await say(await getDb(), m.data.id, { salonId: salon.id }, m.data.body);
+    await say(await getDb(), m.data.id, { salonId: salon.id }, m.data.body, picture ? await shrink(file, 1200) : null);
   } catch (e) {
-    if (e instanceof ChatError) return { error: e.message };
+    if (e instanceof ChatError || e instanceof PhotoError) return { error: e.message };
     throw e;
   }
   fresh();
@@ -387,7 +405,7 @@ export async function connectStripe(_: State, form: FormData): Promise<State> {
       account = (await createAccount({ salonId: salon.id, name: salon.name, email: user.email, country: country.data })).id;
       await (await getDb()).update(salons).set({ stripeAccount: account }).where(eq(salons.id, salon.id));
     }
-    const back = `${siteUrl()}/panel/settings?stripe=back#deposits`;
+    const back = siteUrl() + ((await appToken()) ? "/app-paid?stripe=1" : "/panel/settings?stripe=back#deposits");
     url = (await accountLink(account, back, back)).url;
   } catch (e) {
     console.error((e as Error).message);

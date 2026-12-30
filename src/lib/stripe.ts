@@ -25,7 +25,7 @@ async function call<T>(method: "GET" | "POST", path: string, body?: URLSearchPar
 
 export type Checkout = { id: string; url: string | null; status: "open" | "complete" | "expired"; payment_status: "paid" | "unpaid" | "no_payment_required"; payment_intent: string | null; amount_total: number };
 
-export const createCheckout = (o: { bookingId: string; ref: string; title: string; cents: number; account: string; email: string; expiresAt: Date; back: string }) =>
+export const createCheckout = (o: { key: string; bookingId: string; ref: string; title: string; cents: number; account: string; email: string; expiresAt: Date; back: string }) =>
   call<Checkout>(
     "POST",
     "/v1/checkout/sessions",
@@ -44,12 +44,13 @@ export const createCheckout = (o: { bookingId: string; ref: string; title: strin
       success_url: `${o.back}?paid={CHECKOUT_SESSION_ID}`,
       cancel_url: o.back,
     }),
-    `pay-${o.bookingId}`,
+    o.key,
   );
 export const getCheckout = (id: string) => call<Checkout>("GET", `/v1/checkout/sessions/${encodeURIComponent(id)}`);
 export const expireCheckout = (id: string) => call<Checkout>("POST", `/v1/checkout/sessions/${encodeURIComponent(id)}/expire`, new URLSearchParams());
-export const refund = (intent: string, paymentId: string) =>
-  call<{ id: string; status: string }>("POST", "/v1/refunds", new URLSearchParams({ payment_intent: intent, reverse_transfer: "true" }), `refund-${paymentId}`);
+/** Gives money back, all of it unless an amount is named. */
+export const refund = (intent: string, paymentId: string, cents?: number | null) =>
+  call<{ id: string; status: string }>("POST", "/v1/refunds", new URLSearchParams({ payment_intent: intent, reverse_transfer: "true", ...(cents && { amount: String(cents) }) }), `refund-${paymentId}`);
 
 export const createAccount = (o: { salonId: string; name: string; email: string; country: string }) =>
   call<{ id: string }>(

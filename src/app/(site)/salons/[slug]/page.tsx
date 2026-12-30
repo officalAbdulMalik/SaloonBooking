@@ -44,7 +44,7 @@ export default async function SalonPage({ params }: PageProps<"/salons/[slug]">)
   });
   const now = weekday(today(salon.timezone));
   const groups = [...Map.groupBy(menu, (s) => s.category)];
-  const quotes = said.filter((x) => x.r.body).slice(0, 4);
+  const quotes = said.filter((x) => x.r.body || x.r.photo).slice(0, 4);
   const asks = paymentsOn() && salon.takesDeposits && salon.depositRule !== "none" ? `${salon.depositRule === "all" ? "Each visit" : "Visits over 90 minutes"} ask for a ${money(salon.depositCents)} deposit, taken off your total.` : "";
   const book = `/salons/${salon.slug}/book`;
   return (
@@ -105,7 +105,8 @@ export default async function SalonPage({ params }: PageProps<"/salons/[slug]">)
                 {quotes.map(({ r, name, title }) => (
                   <li key={r.id} className="flex flex-col gap-2">
                     <strong className="font-semibold">{name?.split(" ")[0] || "A customer"}, {title.charAt(0).toLowerCase() + title.slice(1)}</strong>
-                    <p className="text-[17px]">{r.body}</p>
+                    {r.body && <p className="text-[17px]">{r.body}</p>}
+                    {r.photo && <span className="relative block h-[180px] w-[150px] overflow-hidden rounded-xl"><Photo src={r.photo} alt={`Photo from ${name?.split(" ")[0] || "a customer"}`} sizes="150px" /></span>}
                     <span className="text-sm text-muted">{r.rating} out of 5, {dayMonthLong(toLocal(r.createdAt, salon.timezone).date)}</span>
                   </li>
                 ))}

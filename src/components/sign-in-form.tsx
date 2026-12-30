@@ -29,12 +29,20 @@ const QUIET = ["auth/popup-closed-by-user", "auth/cancelled-popup-request"];
 const codeOf = (e: unknown) => (e as { code?: string })?.code ?? "";
 
 /** Firebase proves who someone is, then forgets them. Staying signed in is this site's own cookie. */
-function connect(config: FirebaseConfig, emulator: string | null): Auth {
+export function connect(config: FirebaseConfig, emulator: string | null): Auth {
   const known = getApps()[0];
   if (known) return getAuth(known);
   const auth = initializeAuth(initializeApp(config), { persistence: inMemoryPersistence, popupRedirectResolver: browserPopupRedirectResolver });
   if (emulator) connectAuthEmulator(auth, `http://${emulator}`, { disableWarnings: true });
   return auth;
+}
+
+/** What to tell someone when Firebase says no. Nothing when they closed the window themselves. */
+export function wordsFor(e: unknown) {
+  const code = codeOf(e);
+  if (QUIET.includes(code)) return "";
+  if (!WORDS[code]) console.error("Sign-in failed", code || e);
+  return WORDS[code] ?? "That didn’t work. Try again in a minute.";
 }
 
 export function SignInForm({ next, config, emulator, site }: { next: string; config: FirebaseConfig; emulator: string | null; site: string }) {
@@ -58,11 +66,7 @@ export function SignInForm({ next, config, emulator, site }: { next: string; con
       await job();
     } catch (e) {
       if ((e as { digest?: string })?.digest?.startsWith("NEXT_REDIRECT")) return; // signed in, and on the way
-      const code = codeOf(e);
-      if (!QUIET.includes(code)) {
-        if (!WORDS[code]) console.error("Sign-in failed", code || e);
-        setError(WORDS[code] ?? "That didn’t work. Try again in a minute.");
-      }
+      setError(wordsFor(e));
     } finally {
       setBusy(false);
     }

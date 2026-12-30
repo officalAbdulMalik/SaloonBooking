@@ -23,3 +23,19 @@ export async function whoIs(token: string, keys: JWTVerifyGetKey = googleKeys): 
   if (c.email_verified !== true) return { unverified: true };
   return { email: c.email.trim().toLowerCase(), name: typeof c.name === "string" ? c.name.trim().slice(0, 80) : "" };
 }
+
+/** Removes the sign-in itself. Firebase only allows it with a token from the last few minutes. True once it's gone. */
+export async function removeSignIn(token: string): Promise<boolean> {
+  const emulator = firebaseEmulator();
+  const base = emulator ? `http://${emulator}/identitytoolkit.googleapis.com` : "https://identitytoolkit.googleapis.com";
+  try {
+    const res = await fetch(`${base}/v1/accounts:delete?key=${firebaseConfig()?.apiKey}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idToken: token }), signal: AbortSignal.timeout(10_000) });
+    if (res.ok) return true;
+    const said = ((await res.json().catch(() => null)) as { error?: { message?: string } } | null)?.error?.message ?? "";
+    if (said.startsWith("USER_NOT_FOUND")) return true; // an earlier try got this far
+    console.error("Firebase account removal failed:", said || res.status);
+  } catch (e) {
+    console.error("Firebase account removal failed:", (e as Error).message);
+  }
+  return false;
+}

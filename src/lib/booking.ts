@@ -17,6 +17,7 @@ import {
   type Salon,
   type Service,
   type User,
+  type WaitlistRow,
 } from "@/db/schema";
 import { busySpans, depositFor, fitsAt, partsOf, totalMin, type Part } from "./availability";
 import { emailWaitlistOffer, tell } from "./notices";
@@ -95,6 +96,8 @@ export type NewBooking = {
   walkIn?: { clientId?: string; name: string; phone: string };
   /** Ask for the salon’s deposit. The visit then holds its time as unpaid until the money arrives. */
   deposit?: boolean;
+  /** Pay the whole price now instead of only the deposit. */
+  payAll?: boolean;
 };
 
 export async function createBooking(db: Db, b: NewBooking, now = new Date()): Promise<Booking> {
@@ -132,7 +135,8 @@ async function insertBooking(tx: Tx, b: NewBooking, now: Date): Promise<Booking>
   }
 
   const total = picked.reduce((n, s) => n + s.priceCents, 0);
-  const deposit = b.user && b.deposit ? depositFor(salon, minutes, total) : 0;
+  const asked = b.user && b.deposit ? depositFor(salon, minutes, total) : 0;
+  const deposit = asked && b.payAll ? total : asked;
   const [row] = await tx
     .insert(bookings)
     .values({
@@ -210,17 +214,20 @@ export async function cancelBooking(db: Db, booking: Booking, salon: Salon, by: 
       .returning();
     if (!done.length) throw new BookingError("This booking can’t be cancelled any more.");
     // A request the salon never accepted always gets its deposit back.
-    const kept = late && booking.status === "confirmed" ? await paidFor(tx, booking.id) : 0;
-    const refund = kept ? 0 : await owe(tx, [booking.id]);
+    const { kept, refund } = late && booking.status === "confirmed" ? await keepDeposit(tx, booking.id) : { kept: 0, refund: await owe(tx, [booking.id]) };
     await tell(tx, "cancelled", booking.id, salon, by, { refund, kept });
     await tx.delete(chairTime).where(eq(chairTime.bookingId, booking.id));
   });
   await offerGaps(db, salon, toLocal(booking.startsAt, salon.timezone).date, now);
 }
 
-async function paidFor(tx: Tx, bookingId: string) {
-  const [p] = await tx.select().from(payments).where(and(eq(payments.bookingId, bookingId), eq(payments.status, "paid")));
-  return p?.cents ?? 0;
+/** The salon keeps the deposit after a late cancellation or a missed visit. Whatever was paid on top goes back. */
+export async function keepDeposit(tx: Tx, bookingId: string) {
+  const [p] = await tx.select().from(payments).where(and(eq(payments.bookingId, bookingId), eq(payments.status, "paid"))).for("update");
+  if (!p) return { kept: 0, refund: 0 };
+  const kept = Math.min(p.keepCents ?? p.cents, p.cents);
+  if (kept < p.cents) await tx.update(payments).set({ status: "refund_due", refundCents: p.cents - kept, updatedAt: new Date() }).where(eq(payments.id, p.id));
+  return { kept, refund: p.cents - kept };
 }
 /** Marks deposits to go back. The refund itself is sent afterwards, and tried again until it works. */
 async function owe(tx: Tx, bookingIds: string[]) {
@@ -228,10 +235,41 @@ async function owe(tx: Tx, bookingIds: string[]) {
   return rows.reduce((n, p) => n + p.cents, 0);
 }
 
+/** Holds one start for one person on the waitlist and tells them. False when they are no longer waiting. */
+async function offer(db: Db, w: WaitlistRow, service: Service, salon: Salon, stylistId: string, start: number, now: Date) {
+  const [settings] = await db.select().from(platformSettings);
+  return db.transaction(async (tx) => {
+    const [mine] = await tx
+      .update(waitlist)
+      .set({ status: "offered", offerStylistId: stylistId, offerStartsAt: toInstant(w.day, start, salon.timezone), offerExpiresAt: new Date(now.getTime() + settings.offerHoldMin * 60000) })
+      .where(and(eq(waitlist.id, w.id), eq(waitlist.status, "waiting")))
+      .returning();
+    if (!mine) return false;
+    await hold(tx, stylistId, w.day, start, partsOf([service]), salon, { waitlistId: w.id });
+    await emailWaitlistOffer(tx, mine, salon, service.name);
+    return true;
+  });
+}
+
+/** Someone at the salon choosing who gets a gap, instead of the next in line. */
+export async function offerTo(db: Db, salon: Salon, { waitlistId, stylistId, start }: { waitlistId: string; stylistId: string; start: number }, now = new Date()) {
+  if (salon.status !== "live") throw new BookingError("Your salon isn’t taking bookings right now.");
+  await sweepHolds(db, now);
+  const [row] = await db.select({ w: waitlist, service: services }).from(waitlist).innerJoin(services, eq(services.id, waitlist.serviceId)).where(and(eq(waitlist.id, waitlistId), eq(waitlist.salonId, salon.id), eq(waitlist.status, "waiting"), eq(services.active, true)));
+  if (!row) throw new BookingError("They aren’t waiting any more.");
+  const { w, service } = row;
+  const parts = partsOf([service]);
+  const chair = (await loadChairs(db, [salon.id])).find((c) => c.id === stylistId);
+  if (!chair || !canDo(chair, [service.id])) throw new BookingError(`This chair doesn’t do ${service.name.toLowerCase()}.`);
+  const day = (await loadDays(db, [chair], [w.day], salon.timezone)).get(dayKey(chair.id, w.day))!;
+  if (start < w.fromMin || start + totalMin(parts) > w.toMin) throw new BookingError("That’s outside the hours they could make.");
+  if (toInstant(w.day, start, salon.timezone) <= now || !fitsAt(day.hours, day.busy, parts, start, salon.openDeveloping)) throw new BookingError("That piece isn’t open any more.");
+  if (!(await orTaken(offer(db, w, service, salon, chair.id, start, now)))) throw new BookingError("They aren’t waiting any more.");
+}
+
 /** Offers open time on this date to people waiting for it, first come first served, and holds it while they decide. */
 export async function offerGaps(db: Db, salon: Salon, date: string, now = new Date()): Promise<number> {
   if (!salon.offerWaitlist || salon.status !== "live") return 0;
-  const [settings] = await db.select().from(platformSettings);
   const waiting = await db
     .select()
     .from(waitlist)
@@ -254,23 +292,7 @@ export async function offerGaps(db: Db, salon: Salon, date: string, now = new Da
       .sort((a, b) => a.start - b.start)[0];
     if (!found) continue;
     try {
-      await db.transaction(async (tx) => {
-        const mine = await tx
-          .update(waitlist)
-          .set({
-            status: "offered",
-            offerStylistId: found.c.id,
-            offerStartsAt: toInstant(date, found.start, salon.timezone),
-            offerExpiresAt: new Date(now.getTime() + settings.offerHoldMin * 60000),
-          })
-          .where(and(eq(waitlist.id, w.id), eq(waitlist.status, "waiting")))
-          .returning();
-        if (mine.length) {
-          await hold(tx, found.c.id, date, found.start, parts, salon, { waitlistId: w.id });
-          await emailWaitlistOffer(tx, mine[0], salon, service.name);
-        }
-        offered += mine.length;
-      });
+      if (await offer(db, w, service, salon, found.c.id, found.start, now)) offered++;
     } catch (e) {
       if (!isOverlap(e)) throw e;
     }

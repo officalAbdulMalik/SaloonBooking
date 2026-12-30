@@ -14,7 +14,7 @@ import { getDb } from "@/db";
 import { requireStaff } from "@/lib/auth";
 import { findUser, isUpcoming } from "@/lib/booking";
 import { openDays, workingDays } from "@/lib/market";
-import { depositOf } from "@/lib/payments";
+import { depositOf, heldOf } from "@/lib/payments";
 import { dayBoard, filled, monday, nowIn } from "@/lib/panel";
 import { canDo } from "@/lib/schedule";
 import { addDays, clock, isDate, length, longDay, money, shortDay } from "@/lib/time";
@@ -40,7 +40,7 @@ export default async function Calendar({ searchParams }: PageProps<"/panel/calen
   const days = canMove && able.length ? await openDays(salon, able, workingDays(salon, able, 8, date < now.date ? now.date : date), { ignore: sel.booking.id, desk: true }) : [];
   const person = sel?.client.userId ? await findUser(await getDb(), sel.client.userId) : undefined;
   const paid = sel ? (await depositOf(await getDb(), [sel.booking.id])).get(sel.booking.id) : undefined;
-  const deposit = paid?.status === "paid" ? paid.cents : 0;
+  const deposit = heldOf(paid);
   const tab = "inline-flex min-h-11 items-center px-5 text-[15px] font-semibold aria-[current=true]:bg-ink aria-[current=true]:text-white";
   return (
     <>

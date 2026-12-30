@@ -31,7 +31,7 @@ export default async function Bookings() {
         const at = toLocal(b.startsAt, salon.timezone);
         return (
           <section key={b.id} aria-label="Waiting for payment" className="flex flex-wrap items-center gap-4 rounded-xl bg-warn p-5 text-warnink">
-            <p className="min-w-0 flex-[1_1_280px]"><strong className="font-semibold">Pay the deposit to keep {longDay(at.date)}, {clock(at.min)}</strong><br />{b.title} at {salon.name}. Held until {clock(toLocal(b.payBy!, salon.timezone).min)}.</p>
+            <p className="min-w-0 flex-[1_1_280px]"><strong className="font-semibold">Pay {b.depositCents < b.totalCents ? "the deposit " : ""}to keep {longDay(at.date)}, {clock(at.min)}</strong><br />{b.title} at {salon.name}. Held until {clock(toLocal(b.payBy!, salon.timezone).min)}.</p>
             {paid.has(b.id) && <a className={button()} href={paid.get(b.id)!.url}>Pay {money(b.depositCents)}</a>}
             <form action={dropMine}><input type="hidden" name="ref" value={b.ref} /><Submit kind="ghost">Let it go</Submit></form>
           </section>

@@ -32,7 +32,7 @@ export default async function Messages({ searchParams }: PageProps<"/panel/messa
         {chat ? (
           <section aria-label={`Conversation with ${name}`} className="card flex flex-col gap-4 p-5 sm:p-6">
             <div className="flex flex-wrap items-center gap-3.5"><Avatar name={name} photo={chat.user.photo} size={48} /><h2 className="flex-1 text-2xl">{name}</h2>{client && <LinkButton kind="line" href={`/panel/clients?id=${client.id}`}>Client notes</LinkButton>}</div>
-            <ChatBox key={chat.chat.id} id={chat.chat.id} side="salon" other={name.split(" ")[0]} action={reply} lines={chat.messages.map((m) => ({ id: m.id, side: m.side, body: m.body, at: chatTime(m.createdAt, salon.timezone) }))} />
+            <ChatBox key={chat.chat.id} id={chat.chat.id} side="salon" other={name.split(" ")[0]} action={reply} lines={chat.messages.map((m) => ({ id: m.id, side: m.side, body: m.body, photo: m.photo, at: chatTime(m.createdAt, salon.timezone) }))} />
           </section>
         ) : list.length > 0 && <section className="card px-6"><Empty title="Pick a conversation">Or start one from <Link href="/panel/clients" className="font-semibold text-deep underline underline-offset-4">Clients</Link>.</Empty></section>}
       </div>

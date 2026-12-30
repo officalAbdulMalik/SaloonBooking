@@ -2,7 +2,7 @@
 
 Book a salon visit by seeing each salon's day as one line. Green is open, and you take a piece of it.
 
-One app holds four parts:
+One web app holds four parts, and a Flutter app for iPhone and Android sits beside it in [`mobile/`](mobile/README.md). The [handbook](docs/handbook.md) covers setup, daily use, going live and publishing the app, step by step.
 
 | Part | Where | Who |
 | --- | --- | --- |
@@ -10,6 +10,7 @@ One app holds four parts:
 | Booking | `/find`, `/salons/...`, `/bookings`, `/messages`, `/you` | Customers. On a phone it has a tab bar and can be added to the home screen |
 | Salon panel | `/panel` | Salon owners. Stylists they invite see their own chair only |
 | Admin panel | `/admin` | People who run SaloonBooking |
+| Phone app | `mobile/` | Customers, stylists and salon owners. Talks to this app at `/api/mobile` |
 
 ## Run it on your computer
 
@@ -46,7 +47,9 @@ npm run build && npm run test:e2e   # real browser, needs `npx playwright instal
 - When a visit is cancelled, the gap is offered to the waitlist and held for a few minutes, then passed to the next person.
 - Firebase Authentication checks who someone is. The server verifies its signed answer, then starts its own session (`src/lib/firebase.ts`). Only confirmed email addresses get in. Everything else stays in Postgres.
 - Emails are written to the `outbox` table in the same step as the change they describe, then sent, and tried again if sending fails. The admin panel lists them under Messages.
-- With a deposit, the time is held for 35 minutes while the customer pays on Stripe's page. The money goes to the salon's Stripe account. It is sent back if the customer cancels inside the salon's free window, if the salon cancels, or if it arrives after the hold ran out.
+- With a deposit, the time is held for 35 minutes while the customer pays on Stripe's page. The money goes to the salon's Stripe account. It is sent back if the customer cancels inside the salon's free window, if the salon cancels, or if it arrives after the hold ran out. Customers can pay the whole price instead; after a late cancellation or a no-show the salon keeps the deposit only.
+- A finished visit can be tipped once, by card. Tips go to the salon, marked for the stylist.
+- People delete their own account at `/delete-account` or in the app (`src/lib/erase.ts`). Salons keep the visit without the name.
 - Uploaded photos are resized and kept in the database.
 - Visits still open after their end time count as finished.
 
@@ -75,7 +78,9 @@ Stripe Connect needs a company in a [country Stripe supports](https://stripe.com
 ## Not built
 
 - Text messages
-- Sign in with Apple
-- An App Store or Google Play app. The website can be added to a phone's home screen
+- Sign in with Apple. Apple asks for it, or something like it, in an app that offers Google sign-in
+- Billing salons for a plan
+- App Store and Google Play listings. The phone app is ready to build, but publishing needs your own Apple and Google developer accounts
+- Push notifications in the phone app. News arrives by email and under the bell
 
 Photos are free stock from [Pexels](https://www.pexels.com/license/). The salons, people and reviews in the sample data are made up.

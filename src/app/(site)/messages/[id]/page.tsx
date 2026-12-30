@@ -23,7 +23,7 @@ export default async function Chat({ params }: PageProps<"/messages/[id]">) {
     <main id="main" className="wrap flex max-w-[760px] flex-col gap-5 py-5 pb-10">
       <Link href="/messages" className="inline-flex min-h-11 items-center gap-1.5 self-start text-[15px] font-semibold text-muted hover:text-ink"><Icon name="left" size={18} />Messages</Link>
       <div className="flex items-center gap-4"><Avatar name={salon.name} photo={salon.photo} size={56} /><div className="min-w-0"><h1 className="text-[28px]">{salon.status === "live" ? <Link href={`/salons/${salon.slug}`} className="underline-offset-4 hover:underline">{salon.name}</Link> : salon.name}</h1><p className="text-[15px] text-muted">{salon.address}</p></div></div>
-      <ChatBox id={id} side="customer" other={salon.name} action={sendMessage} lines={chat.messages.map((m) => ({ id: m.id, side: m.side, body: m.body, at: chatTime(m.createdAt, salon.timezone) }))} />
+      <ChatBox id={id} side="customer" other={salon.name} action={sendMessage} lines={chat.messages.map((m) => ({ id: m.id, side: m.side, body: m.body, photo: m.photo, at: chatTime(m.createdAt, salon.timezone) }))} />
     </main>
   );
 }

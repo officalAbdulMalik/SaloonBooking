@@ -1,15 +1,17 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { cache } from "react";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, lt } from "drizzle-orm";
 import { getDb } from "@/db";
-import { memberships, salons, sessions, stylistInvites, stylists, users, type Salon, type User } from "@/db/schema";
+import { appCodes, memberships, salons, sessions, stylistInvites, stylists, users, type Salon, type User } from "@/db/schema";
 import { adminEmails } from "./env";
 
 const COOKIE = "sb_session";
 const DAYS = 60;
+/** The sample people anyone can become in demo mode, and only there. */
+export const DEMO_EMAILS = ["maya@example.com", "ama@example.com", "leo@example.com", "admin@example.com"];
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
 /** The account for an email somebody has just proved is theirs, made on the first visit. */
@@ -21,23 +23,51 @@ export async function userFor(email: string, name = ""): Promise<User> {
   return user;
 }
 
-export async function startSession(userId: string) {
+export async function newSession(userId: string) {
   const db = await getDb();
   const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + DAYS * 864e5);
   await db.insert(sessions).values({ tokenHash: sha(token), userId, expiresAt });
+  return { token, expiresAt };
+}
+
+/** The phone app sends its session in a header. Browsers keep theirs in a cookie. */
+export const appToken = async () => (await headers()).get("authorization")?.match(/^Bearer (\S+)$/)?.[1];
+
+/**
+ * Signing in to the phone app through the website, which is how Google sign-in works there.
+ * The app sends a hash first and the secret behind it later, so a code picked up by another app is useless.
+ */
+export const isChallenge = (c: unknown): c is string => typeof c === "string" && /^[A-Za-z0-9_-]{43}$/.test(c);
+export async function newAppCode(userId: string, challenge: string) {
+  const db = await getDb();
+  await db.delete(appCodes).where(lt(appCodes.expiresAt, new Date()));
+  const code = randomBytes(32).toString("base64url");
+  await db.insert(appCodes).values({ codeHash: sha(code), userId, challenge, expiresAt: new Date(Date.now() + 2 * 60000) });
+  return code;
+}
+export async function takeAppCode(code: string, verifier: string): Promise<User | null> {
+  const db = await getDb();
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  const [used] = await db.delete(appCodes).where(eq(appCodes.codeHash, sha(code))).returning();
+  if (!used || used.challenge !== challenge || used.expiresAt < new Date()) return null;
+  return (await db.query.users.findFirst({ where: eq(users.id, used.userId) })) ?? null;
+}
+
+export async function startSession(userId: string) {
+  const { token, expiresAt } = await newSession(userId);
   (await cookies()).set(COOKIE, token, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production" && process.env.DEMO_MODE !== "1", path: "/", expires: expiresAt });
 }
 
 export async function endSession() {
   const jar = await cookies();
-  const token = jar.get(COOKIE)?.value;
+  const token = (await appToken()) ?? jar.get(COOKIE)?.value;
   if (token) await (await getDb()).delete(sessions).where(eq(sessions.tokenHash, sha(token)));
   jar.delete(COOKIE);
 }
 
 export const currentUser = cache(async (): Promise<User | null> => {
-  const token = (await cookies()).get(COOKIE)?.value;
+  const token = (await appToken()) ?? (await cookies()).get(COOKIE)?.value;
   if (!token) return null;
   const db = await getDb();
   const [row] = await db
