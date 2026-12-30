@@ -1,4 +1,4 @@
-// Stands in for Stripe and Google while the browser tests run, so nothing leaves this computer.
+// Stands in for Stripe while the browser tests run, so nothing leaves this computer.
 import { createServer } from "node:http";
 
 const port = Number(process.argv[2]);
@@ -48,10 +48,5 @@ createServer(async (req, res) => {
   if (p.startsWith("/v2/core/accounts/")) return json({ configuration: { recipient: { capabilities: { stripe_balance: { stripe_transfers: { status: "active" } } } } } });
   if (p === "/v2/core/account_links") return json({ url: JSON.parse(raw).use_case.account_onboarding.return_url });
 
-  if (p === "/google" && req.method === "GET") return go(`${url.searchParams.get("redirect_uri")}?${new URLSearchParams({ state: url.searchParams.get("state"), code: url.searchParams.get("nonce") })}`);
-  if (p === "/google") {
-    const claims = { iss: "https://accounts.google.com", aud: body.get("client_id"), exp: Date.now() / 1000 + 600, nonce: body.get("code"), email: "greta.google@gmail.com", email_verified: true, name: "Greta Google" };
-    return json({ id_token: `x.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.x` });
-  }
   json({ ok: true });
 }).listen(port);

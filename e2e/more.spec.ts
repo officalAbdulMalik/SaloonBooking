@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { demo, fresh, lastDay, signIn } from "./people";
+import { demo, fresh, lastDay, mailed, signIn } from "./people";
 
 test("a deposit is taken, kept with the booking, and sent back on a free cancellation @phone", async ({ browser }) => {
   // Only the first of the two runs finds the salon unconnected.
@@ -145,15 +145,45 @@ test("an owner adds and removes a photo", async ({ page }) => {
   expect((await page.request.get(src)).status()).toBe(404);
 });
 
-test("Google sign-in goes there and back", async ({ page }) => {
+test("an address must be confirmed, and a password can be reset", async ({ page }) => {
+  const email = fresh("Pat").toLowerCase();
   await page.goto("/sign-in?next=/you");
-  await page.getByRole("link", { name: "Continue with Google" }).click();
+  await page.getByRole("button", { name: "New here? Create an account" }).click();
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill("first password 1");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await page.getByRole("button", { name: "I’ve opened the link" }).click();
+  await expect(page.getByText("Not confirmed yet.")).toBeVisible();
+
+  await page.goto("/sign-in?next=/you");
+  await page.getByLabel("Email").fill(email);
+  await page.getByRole("button", { name: "Forgot password?" }).click();
+  await page.getByRole("button", { name: "Send the link" }).click();
+  await expect(page.getByText(`If there’s an account for ${email}`)).toBeVisible();
+  await page.request.get(`${await mailed(page, email)}&newPassword=second+password+2`);
+  const go = async (password: string) => { await page.getByLabel("Password").fill(password); await page.getByRole("button", { name: "Sign in", exact: true }).click(); };
+  await go("first password 1");
+  await expect(page.getByText(/password don’t match/)).toBeVisible();
+  await go("second password 2");
+  await page.waitForURL("**/you");
+  await expect(page.getByText(email)).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.goto("/you");
+  await expect(page).toHaveURL(/sign-in/);
+});
+
+test("Google sign-in opens a window and comes back signed in", async ({ page }) => {
+  // Firebase loads part of its pop-up from Google, so this one needs the internet.
+  const reached = await fetch("https://apis.google.com/js/api.js", { signal: AbortSignal.timeout(5000) }).then((r) => r.ok, () => false);
+  test.skip(!reached, "apis.google.com can’t be reached from here");
+  await page.goto("/sign-in?next=/you");
+  const [popup] = await Promise.all([page.waitForEvent("popup"), page.getByRole("button", { name: "Continue with Google" }).click()]);
+  await popup.getByText("Add new account").click();
+  await popup.locator("#email-input").fill(fresh("greta"));
+  await popup.locator("#display-name-input").fill("Greta Google");
+  await popup.getByRole("button", { name: /Sign in with/ }).click();
   await page.waitForURL("**/you");
   await expect(page.getByRole("heading", { name: "Greta Google" })).toBeVisible();
-  // A made-up return is turned away.
-  await page.context().clearCookies();
-  await page.goto("/auth/google/callback?code=x&state=y");
-  await expect(page.getByText("Google sign-in didn’t finish.")).toBeVisible();
 });
 
 test("prices and company details come from the admin settings", async ({ page }: { page: Page }) => {

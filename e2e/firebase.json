@@ -1,0 +1,1 @@
+{ "emulators": { "auth": { "host": "127.0.0.1", "port": 3213 }, "ui": { "enabled": false }, "hub": { "port": 3214 }, "logging": { "port": 3215 } } }

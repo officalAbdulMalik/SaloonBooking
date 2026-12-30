@@ -27,7 +27,7 @@ Open http://localhost:3000. The first page takes a few seconds while sample salo
 - **Leo**, a stylist there with their own login
 - **Rana**, the platform admin
 
-You can also sign in with any email. No email is sent while developing, so the code appears on the page. `npm run db:reset` brings the sample data back.
+You can also create your own account with an email and password, or use Google. Both go through Firebase. `npm run db:reset` brings the sample data back.
 
 ## Check it
 
@@ -44,6 +44,7 @@ npm run build && npm run test:e2e   # real browser, needs `npx playwright instal
 - `src/lib/availability.ts` works out which starts fit. It is plain arithmetic with no database, and both the browser and the server use it.
 - `src/lib/booking.ts` makes, moves and cancels visits. The database itself refuses overlapping chair time (`chair_time_no_overlap` in `db/migrations`), so two people can't get the same slot.
 - When a visit is cancelled, the gap is offered to the waitlist and held for a few minutes, then passed to the next person.
+- Firebase Authentication checks who someone is. The server verifies its signed answer, then starts its own session (`src/lib/firebase.ts`). Only confirmed email addresses get in. Everything else stays in Postgres.
 - Emails are written to the `outbox` table in the same step as the change they describe, then sent, and tried again if sending fails. The admin panel lists them under Messages.
 - With a deposit, the time is held for 35 minutes while the customer pays on Stripe's page. The money goes to the salon's Stripe account. It is sent back if the customer cancels inside the salon's free window, if the salon cancels, or if it arrives after the hold ran out.
 - Uploaded photos are resized and kept in the database.
@@ -58,9 +59,9 @@ Set these where you host it (see `.env.example`):
 | `DATABASE_URL` | A Postgres database that allows the `btree_gist` extension. Run `npm run db:migrate` against it before the first start and after each update |
 | `ADMIN_EMAILS` | Emails that become admins when they sign in |
 | `SITE_URL` | The address people visit, such as `https://example.com`. Every link in an email uses it |
-| `RESEND_API_KEY`, `EMAIL_FROM` | Sends all emails through [Resend](https://resend.com), including sign-in codes. Without these, only Google sign-in works on a live site |
+| `RESEND_API_KEY`, `EMAIL_FROM` | Sends booking emails through [Resend](https://resend.com). Firebase sends the sign-in ones itself |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Deposits, through [Stripe Connect](https://docs.stripe.com/connect). Point a webhook for the `checkout.session` events at `/api/stripe`. Without these, customers pay at the salon |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | The Continue with Google button. Allow the redirect address `/auth/google/callback` |
+| `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_APP_ID` | The [Firebase](https://console.firebase.google.com) project that signs people in. Turn on Email/Password and Google there, and add your site's address under Authentication, Settings, Authorized domains |
 | `CRON_SECRET` | Only for hosts that sleep between requests, such as Vercel. Call `/api/cron` every minute with `Authorization: Bearer <secret>`. Elsewhere reminders and retries run by themselves |
 
 Then `npm run build` and `npm start`. Never set `DEMO_MODE` on a real site: it opens the sample accounts to anyone.

@@ -23,16 +23,6 @@ export const users = pgTable("users", {
   createdAt: at("created_at").notNull().defaultNow(),
 });
 
-export const loginCodes = pgTable("login_codes", {
-  id: id(),
-  email: text("email").notNull(),
-  codeHash: text("code_hash").notNull(),
-  attempts: integer("attempts").notNull().default(0),
-  expiresAt: at("expires_at").notNull(),
-  used: boolean("used").notNull().default(false),
-  createdAt: at("created_at").notNull().defaultNow(),
-});
-
 export const sessions = pgTable("sessions", {
   tokenHash: text("token_hash").primaryKey(),
   userId: uuid("user_id").notNull(),

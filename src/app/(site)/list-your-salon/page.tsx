@@ -39,7 +39,7 @@ export default async function ListSalon() {
               <Submit className="min-h-[52px] self-start px-8">Send for approval</Submit>
             </ActionForm>
           ) : (
-            <div className="card flex flex-col items-start gap-4 p-6"><h2 className="text-2xl">First, sign in</h2><p className="text-muted">That way the salon is yours to manage. It takes one emailed code, and you come straight back here.</p><LinkButton href="/sign-in?next=/list-your-salon">Sign in or create an account</LinkButton></div>
+            <div className="card flex flex-col items-start gap-4 p-6"><h2 className="text-2xl">First, sign in</h2><p className="text-muted">That way the salon is yours to manage. It takes a minute, and you come straight back here.</p><LinkButton href="/sign-in?next=/list-your-salon">Sign in or create an account</LinkButton></div>
           )}
         </div>
         <aside className="rounded-xl bg-ground p-6"><h2 className="mb-4 text-[22px]">What happens next</h2><ol className="flex flex-col gap-5">{NEXT.map(([a, b], i) => <li key={a} className="flex gap-3.5"><span className="flex size-8 flex-none items-center justify-center rounded-lg bg-ink text-sm font-semibold text-white">{i + 1}</span><div><strong className="font-semibold">{a}</strong><p className="text-muted">{b}</p></div></li>)}</ol></aside>

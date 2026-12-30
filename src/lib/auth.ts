@@ -1,50 +1,16 @@
 import "server-only";
-import { createHash, randomBytes, randomInt } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { and, desc, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 import { getDb } from "@/db";
-import { loginCodes, memberships, salons, sessions, stylistInvites, stylists, users, type Salon, type User } from "@/db/schema";
+import { memberships, salons, sessions, stylistInvites, stylists, users, type Salon, type User } from "@/db/schema";
 import { adminEmails } from "./env";
 
 const COOKIE = "sb_session";
 const DAYS = 60;
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
-
-export async function issueCode(email: string): Promise<{ code: string } | { error: string }> {
-  const db = await getDb();
-  const [{ n }] = await db
-    .select({ n: sql<number>`count(*)::int` })
-    .from(loginCodes)
-    .where(and(eq(loginCodes.email, email), gt(loginCodes.createdAt, new Date(Date.now() - 36e5))));
-  if (n >= 5) return { error: "That’s a lot of codes. Wait an hour, then try again." };
-  const code = String(randomInt(1e6)).padStart(6, "0");
-  await db.insert(loginCodes).values({ email, codeHash: sha(`${email}:${code}`), expiresAt: new Date(Date.now() + 10 * 60000) });
-  return { code };
-}
-
-export async function redeemCode(email: string, code: string): Promise<User | null> {
-  const db = await getDb();
-  const [latest] = await db
-    .select()
-    .from(loginCodes)
-    .where(and(eq(loginCodes.email, email), eq(loginCodes.used, false), gt(loginCodes.expiresAt, new Date())))
-    .orderBy(desc(loginCodes.createdAt))
-    .limit(1);
-  if (!latest) return null;
-  // Counted in the database before comparing, so parallel guesses can't slip past the limit.
-  const [tried] = await db
-    .update(loginCodes)
-    .set({ attempts: sql`${loginCodes.attempts} + 1` })
-    .where(and(eq(loginCodes.id, latest.id), sql`${loginCodes.attempts} < 5`, eq(loginCodes.used, false)))
-    .returning();
-  if (!tried || tried.codeHash !== sha(`${email}:${code}`)) return null;
-  const spent = await db.update(loginCodes).set({ used: true }).where(and(eq(loginCodes.id, latest.id), eq(loginCodes.used, false))).returning();
-  if (!spent.length) return null;
-
-  return userFor(email);
-}
 
 /** The account for an email somebody has just proved is theirs, made on the first visit. */
 export async function userFor(email: string, name = ""): Promise<User> {

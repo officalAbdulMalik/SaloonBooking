@@ -1,11 +1,12 @@
 import { createHmac } from "node:crypto";
 import { eq } from "drizzle-orm";
+import { generateKeyPair, SignJWT, UnsecuredJWT } from "jose";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { connect, migrate, type Db } from "@/db";
 import { bookings, chairTime, memberships, outbox, payments, salons, services, stylistHours, stylists, stylistServices, users, waitlist, type Salon, type User } from "@/db/schema";
 import { cancelBooking, createBooking, moveBooking, sweepHolds } from "@/lib/booking";
 import { chats, openChat, readChat, say } from "@/lib/chat";
-import { readClaims } from "@/lib/google";
+import { whoIs } from "@/lib/firebase";
 import { html } from "@/lib/mail";
 import { flushOutbox, nudgeTrims, remind } from "@/lib/notices";
 import { checkOpenPayments, sendRefunds, settlePayment, skipDeposit, startPayment } from "@/lib/payments";
@@ -191,12 +192,24 @@ it("believes only fresh, correctly signed messages from Stripe", () => {
   expect([ok(null), ok(`t=${t},v1=00`), ok(`t=${t},v1=${v1}`, "{ }"), ok(`t=${t},v1=${v1}`, "{}", now.getTime() + HOUR)]).toEqual([false, false, false, false]);
 });
 
-it("accepts only addresses Google can vouch for", () => {
-  vi.stubEnv("GOOGLE_CLIENT_ID", "me");
-  const c = { iss: "https://accounts.google.com", aud: "me", exp: Date.now() / 1000 + 60, nonce: "n", email: "A@gmail.com", email_verified: true };
-  expect(readClaims(c, "n")).toEqual({ email: "a@gmail.com", name: "" });
-  expect(readClaims({ ...c, email: "a@firm.example", hd: "firm.example" }, "n")?.email).toBe("a@firm.example");
-  for (const bad of [{ aud: "you" }, { iss: "x" }, { exp: 1 }, { nonce: "z" }, { email_verified: false }, { email: "a@firm.example" }]) expect(readClaims({ ...c, ...bad }, "n")).toBeNull();
+it("believes only sign-ins Firebase signed for this project, with a confirmed address", async () => {
+  vi.stubEnv("FIREBASE_PROJECT_ID", "mine");
+  vi.stubEnv("FIREBASE_API_KEY", "k");
+  const [ours, theirs] = await Promise.all([generateKeyPair("RS256"), generateKeyPair("RS256")]);
+  const sec = Math.floor(Date.now() / 1000);
+  const good = { iss: "https://securetoken.google.com/mine", aud: "mine", sub: "u1", iat: sec, auth_time: sec, exp: sec + 60, email: "A@Example.com", email_verified: true, name: "Ann" };
+  const ask = async (change: object = {}, key = ours.privateKey) => whoIs(await new SignJWT({ ...good, ...change }).setProtectedHeader({ alg: "RS256" }).sign(key), async () => ours.publicKey);
+  expect(await ask()).toEqual({ email: "a@example.com", name: "Ann" });
+  expect(await ask({ email_verified: false })).toEqual({ unverified: true });
+  for (const bad of [{ aud: "other" }, { iss: "https://securetoken.google.com/other" }, { exp: sec - 1 }, { sub: "" }, { email: undefined }, { auth_time: sec + 999 }]) expect(await ask(bad)).toBeNull();
+  expect(await ask({}, theirs.privateKey)).toBeNull();
+  // An unsigned token only works beside the emulator, and never on a real site.
+  const bare = new UnsecuredJWT(good).encode();
+  expect(await whoIs(bare)).toBeNull();
+  vi.stubEnv("FIREBASE_AUTH_EMULATOR_HOST", "127.0.0.1:1");
+  expect(await whoIs(bare)).not.toBeNull();
+  vi.stubEnv("NODE_ENV", "production");
+  expect(await whoIs(bare)).toBeNull();
 });
 
 it("keeps a conversation private, counts what is unread, and emails once until it is read", async () => {

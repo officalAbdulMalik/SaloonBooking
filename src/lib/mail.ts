@@ -1,5 +1,5 @@
 import "server-only";
-import { emailOn, isDemo, serviceUrl } from "./env";
+import { serviceUrl } from "./env";
 
 export type Mail = { to: string; subject: string; body: string; link?: string; linkLabel?: string };
 
@@ -26,9 +26,4 @@ export async function deliver(mail: Mail, key?: string): Promise<boolean> {
     console.error("An email could not be sent", (e as Error).name);
     return false;
   }
-}
-
-export async function sendCode(email: string, code: string): Promise<{ sent: boolean; shown?: string }> {
-  if (emailOn()) return { sent: await deliver({ to: email, subject: `${code} is your SaloonBooking code`, body: `Your code is ${code}. It works for ten minutes.\n\nIf you didn’t ask for it, ignore this email.` }) };
-  return isDemo() ? { sent: true, shown: code } : { sent: false };
 }

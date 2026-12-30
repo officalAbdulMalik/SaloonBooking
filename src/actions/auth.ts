@@ -2,35 +2,20 @@
 
 import { redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
-import { z } from "zod";
 import { getDb } from "@/db";
 import { users } from "@/db/schema";
-import { endSession, homeFor, issueCode, redeemCode, safeNext, startSession } from "@/lib/auth";
+import { endSession, homeFor, safeNext, startSession, userFor } from "@/lib/auth";
 import { isDemo } from "@/lib/env";
-import { sendCode } from "@/lib/mail";
+import { whoIs } from "@/lib/firebase";
 
-export type SignInState = { step: "email" | "code"; email?: string; shown?: string; error?: string };
-
-export async function signIn(prev: SignInState, form: FormData): Promise<SignInState> {
-  const intent = form.get("intent");
-  if (intent === "restart") return { step: "email" };
-  const parsed = z.string().trim().toLowerCase().email().max(200).safeParse(form.get("email"));
-  if (!parsed.success) return { step: "email", error: "Enter the email you’d like the code sent to." };
-  const email = parsed.data;
-
-  if (intent !== "verify") {
-    const made = await issueCode(email);
-    if ("error" in made) return { step: prev.step, email, error: made.error };
-    const out = await sendCode(email, made.code);
-    if (!out.sent) return { step: "email", email, error: "We couldn’t send a code just now. Try again in a minute." };
-    return { step: "code", email, shown: out.shown };
-  }
-
-  const code = String(form.get("code") ?? "").replace(/\D/g, "");
-  const user = code.length === 6 ? await redeemCode(email, code) : null;
-  if (!user) return { ...prev, step: "code", email, error: "That code didn’t match. Check it, or send a new one." };
+/** Swaps a finished Firebase sign-in for this site's own session. */
+export async function enter(token: string, next: string): Promise<{ error?: string; unverified?: true }> {
+  const who = typeof token === "string" ? await whoIs(token) : null;
+  if (!who) return { error: "That sign-in didn’t go through. Try again." };
+  if ("unverified" in who) return who;
+  const user = await userFor(who.email, who.name);
   await startSession(user.id);
-  redirect(safeNext(form.get("next"), await homeFor(user)));
+  redirect(safeNext(next, await homeFor(user)));
 }
 
 export async function signOut() {

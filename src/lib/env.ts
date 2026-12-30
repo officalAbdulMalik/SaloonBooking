@@ -13,7 +13,18 @@ export const siteUrl = () =>
 
 export const emailOn = () => Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM);
 export const paymentsOn = () => Boolean(process.env.STRIPE_SECRET_KEY);
-export const googleOn = () => Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
 
 /** The browser tests point these at a stand-in. A real site always talks to the real service. */
-export const serviceUrl = (name: "STRIPE_URL" | "GOOGLE_URL" | "RESEND_URL", real: string) => (isDemo() && process.env[name]) || real;
+export const serviceUrl = (name: "STRIPE_URL" | "RESEND_URL", real: string) => (isDemo() && process.env[name]) || real;
+
+/** The Firebase project that signs people in. These values are public: every visitor's browser receives them. */
+const PROJECT = { projectId: "", apiKey: "", authDomain: "", appId: "" };
+export type FirebaseConfig = typeof PROJECT;
+export const firebaseConfig = (): FirebaseConfig | null => {
+  const id = process.env.FIREBASE_PROJECT_ID;
+  const c = id ? { projectId: id, apiKey: process.env.FIREBASE_API_KEY ?? "", authDomain: process.env.FIREBASE_AUTH_DOMAIN || `${id}.firebaseapp.com`, appId: process.env.FIREBASE_APP_ID ?? "" } : PROJECT;
+  return c.projectId && c.apiKey ? c : null;
+};
+
+/** Address of a local stand-in for Firebase, used by the browser tests. Ignored on a real site. */
+export const firebaseEmulator = () => (isDemo() && process.env.FIREBASE_AUTH_EMULATOR_HOST) || null;

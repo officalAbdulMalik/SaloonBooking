@@ -7,7 +7,7 @@ import { Avatar, Label, Section, Tag } from "@/components/ui";
 import { getDb } from "@/db";
 import { users } from "@/db/schema";
 import { requireAdmin } from "@/lib/auth";
-import { emailOn, googleOn, paymentsOn } from "@/lib/env";
+import { emailOn, firebaseConfig, paymentsOn } from "@/lib/env";
 import { settings } from "@/lib/admin";
 
 export const metadata: Metadata = { title: "Settings" };
@@ -15,7 +15,7 @@ export const metadata: Metadata = { title: "Settings" };
 export default async function Settings() {
   await requireAdmin();
   const [s, admins] = await Promise.all([settings(), (await getDb()).select().from(users).where(eq(users.role, "admin"))]);
-  const services: [string, string, boolean][] = [["Email", "Sign-in codes, bookings, reminders and waitlist offers", emailOn()], ["Online payments", "Deposits and refunds through Stripe", paymentsOn()], ["Google sign-in", "The Continue with Google button", googleOn()]];
+  const services: [string, string, boolean][] = [["Email", "Bookings, reminders and waitlist offers", emailOn()], ["Online payments", "Deposits and refunds through Stripe", paymentsOn()], ["Sign-in", "Passwords and Google, through Firebase", Boolean(firebaseConfig())]];
   return (
     <>
       <Head title="Settings" />
