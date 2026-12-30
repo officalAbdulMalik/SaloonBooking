@@ -29,6 +29,13 @@ export const sessions = pgTable("sessions", {
   expiresAt: at("expires_at").notNull(),
 });
 
+export const appCodes = pgTable("app_codes", {
+  codeHash: text("code_hash").primaryKey(),
+  userId: uuid("user_id").notNull(),
+  challenge: text("challenge").notNull(),
+  expiresAt: at("expires_at").notNull(),
+});
+
 export type SalonStatus = "waiting" | "live" | "paused" | "declined";
 export const salons = pgTable("salons", {
   id: id(),

@@ -11,7 +11,7 @@ import { toLocal } from "./time";
 const nowSet = () => ({ updatedAt: new Date() });
 
 /** Opens a payment page for a visit that is holding its time. */
-export async function startPayment(db: Db, booking: Booking, salon: Salon, user: User): Promise<string> {
+export async function startPayment(db: Db, booking: Booking, salon: Salon, user: User, back = `/bookings/${booking.ref}`): Promise<string> {
   const page = await createCheckout({
     bookingId: booking.id,
     ref: booking.ref,
@@ -20,7 +20,7 @@ export async function startPayment(db: Db, booking: Booking, salon: Salon, user:
     account: salon.stripeAccount!,
     email: user.email,
     expiresAt: new Date(booking.createdAt.getTime() + (PAY_MINUTES - 3) * 60000),
-    back: `${siteUrl()}/bookings/${booking.ref}`,
+    back: siteUrl() + back,
   });
   if (!page.url) throw new Error("Stripe gave no payment page");
   await db.insert(payments).values({ bookingId: booking.id, sessionId: page.id, url: page.url, cents: booking.depositCents }).onConflictDoNothing();

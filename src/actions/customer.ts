@@ -6,7 +6,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { bookings, contactMessages, memberships, payments, reviews, salons, saved, services, stylistInvites, stylists, users, waitlist, type Booking } from "@/db/schema";
-import { requireUser } from "@/lib/auth";
+import { appToken, requireUser } from "@/lib/auth";
 import { answerOffer, BookingError, cancelBooking, createBooking, moveBooking } from "@/lib/booking";
 import { ChatError, openChat, say } from "@/lib/chat";
 import { paymentsOn } from "@/lib/env";
@@ -55,7 +55,7 @@ export async function book(_: FormState, form: FormData): Promise<FormState> {
   let pay = "";
   if (made.status === "unpaid")
     try {
-      pay = await startPayment(db, made, salon, me);
+      pay = await startPayment(db, made, salon, me, (await appToken()) ? "/app-paid" : undefined);
     } catch (e) {
       console.error("Payment page failed, booking without a deposit:", (e as Error).message);
       await skipDeposit(db, made, salon);

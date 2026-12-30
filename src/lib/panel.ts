@@ -1,6 +1,6 @@
 import "server-only";
 import { and, asc, eq, gte, inArray, isNull, lt, notInArray, sql } from "drizzle-orm";
-import { getDb } from "@/db";
+import { getDb, type Db } from "@/db";
 import { bookings, chairTime, clients, stylists, waitlist, type Booking, type Client, type Salon } from "@/db/schema";
 import { freeSpans, type Span } from "./availability";
 import { sweepHolds } from "./booking";
@@ -80,8 +80,14 @@ export async function waitingFor(salon: Salon, date: string) {
   return db.select().from(waitlist).where(and(eq(waitlist.salonId, salon.id), eq(waitlist.day, date), eq(waitlist.status, "waiting")));
 }
 
+/** Whether this client has had, or has booked, a visit in this chair. */
+export async function satWith(db: Db, clientId: string, stylistId: string) {
+  const rows = await db.select({ id: bookings.id }).from(bookings).where(and(eq(bookings.clientId, clientId), eq(bookings.stylistId, stylistId), notInArray(bookings.status, ["cancelled", "unpaid"]))).limit(1);
+  return rows.length > 0;
+}
+
 export type ClientRow = Client & { visits: number; spent: number; last: Date | null; next: Date | null; missed: number };
-export async function clientRows(salon: Salon): Promise<ClientRow[]> {
+export async function clientRows(salon: Salon, only?: string | null): Promise<ClientRow[]> {
   const db = await getDb();
   await sweepHolds(db);
   const rows = await db
@@ -95,7 +101,7 @@ export async function clientRows(salon: Salon): Promise<ClientRow[]> {
     })
     .from(clients)
     .leftJoin(bookings, eq(bookings.clientId, clients.id))
-    .where(eq(clients.salonId, salon.id))
+    .where(and(eq(clients.salonId, salon.id), only ? sql`EXISTS (SELECT 1 FROM bookings mine WHERE mine.client_id = ${clients.id} AND mine.stylist_id = ${only} AND mine.status NOT IN ('cancelled', 'unpaid'))` : undefined))
     .groupBy(clients.id)
     .orderBy(asc(clients.name));
   const day = (d: string | null) => (d ? new Date(d) : null);

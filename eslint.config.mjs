@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // The phone app is Dart. Its build output holds generated JavaScript.
+    "mobile/**",
   ]),
 ]);
 

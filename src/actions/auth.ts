@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { users } from "@/db/schema";
-import { endSession, homeFor, safeNext, startSession, userFor } from "@/lib/auth";
+import { DEMO_EMAILS, endSession, homeFor, safeNext, startSession, userFor } from "@/lib/auth";
 import { isDemo } from "@/lib/env";
 import { whoIs } from "@/lib/firebase";
 
@@ -18,15 +18,15 @@ export async function enter(token: string, next: string): Promise<{ error?: stri
   redirect(safeNext(next, await homeFor(user)));
 }
 
-export async function signOut() {
+export async function signOut(form?: FormData) {
   await endSession();
-  redirect("/");
+  redirect(safeNext(form?.get("next"), "/"));
 }
 
 /** One tap into a sample account. Does nothing outside demo mode. */
 export async function demoSignIn(form: FormData) {
   const email = String(form.get("email"));
-  if (!isDemo() || !["maya@example.com", "ama@example.com", "leo@example.com", "admin@example.com"].includes(email)) redirect("/sign-in");
+  if (!isDemo() || !DEMO_EMAILS.includes(email)) redirect("/sign-in");
   const user = await (await getDb()).query.users.findFirst({ where: eq(users.email, email) });
   if (!user) redirect("/sign-in");
   await startSession(user.id);

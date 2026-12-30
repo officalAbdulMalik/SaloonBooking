@@ -2,7 +2,7 @@
 
 Book a salon visit by seeing each salon's day as one line. Green is open, and you take a piece of it.
 
-One app holds four parts:
+One web app holds four parts, and a Flutter app for iPhone and Android sits beside it in [`mobile/`](mobile/README.md):
 
 | Part | Where | Who |
 | --- | --- | --- |
@@ -10,6 +10,7 @@ One app holds four parts:
 | Booking | `/find`, `/salons/...`, `/bookings`, `/messages`, `/you` | Customers. On a phone it has a tab bar and can be added to the home screen |
 | Salon panel | `/panel` | Salon owners. Stylists they invite see their own chair only |
 | Admin panel | `/admin` | People who run SaloonBooking |
+| Phone app | `mobile/` | Customers, stylists and salon owners. Talks to this app at `/api/mobile` |
 
 ## Run it on your computer
 
@@ -76,6 +77,7 @@ Stripe Connect needs a company in a [country Stripe supports](https://stripe.com
 
 - Text messages
 - Sign in with Apple
-- An App Store or Google Play app. The website can be added to a phone's home screen
+- App Store and Google Play listings. The phone app is ready to build, but publishing needs your own Apple and Google developer accounts
+- Push notifications in the phone app. News arrives by email and under the bell
 
 Photos are free stock from [Pexels](https://www.pexels.com/license/). The salons, people and reviews in the sample data are made up.
