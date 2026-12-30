@@ -32,7 +32,7 @@ flutter build appbundle --dart-define=API_URL=https://example.com   # Google Pla
 flutter build ipa --dart-define=API_URL=https://example.com         # App Store, on a Mac
 ```
 
-Release builds only talk to `https` addresses on Android. Before publishing, add your own signing key in `android/app/build.gradle.kts` and your Apple team in Xcode. The app's id is `com.saloonbooking.app`. Pick your final one before the first release, because it can't change afterwards.
+Release builds only talk to `https` addresses on Android. Before publishing, describe your own signing key in `android/key.properties` ([how](../docs/handbook.md#publish-the-app)) and add your Apple team in Xcode. The app's id is `com.saloonbooking.app`. Pick your final one before the first release, because it can't change afterwards.
 
 ## Check it
 
@@ -47,13 +47,13 @@ The server side is covered by `e2e/mobile.spec.ts` in the main project.
 
 - `lib/api.dart` holds the session and every call to the server. Reading a screen is `get`, doing something is `act`. After each change, open screens fetch themselves again.
 - `lib/widgets/ribbon.dart` draws a day as one line. `lib/theme.dart` has the colours and text styles.
-- `lib/screens/` has the screens. `work.dart` and `work_hours.dart` are the salon side.
+- `lib/screens/` has the screens. `work.dart`, `work_hours.dart` and `work_manage.dart` are the salon side.
 - On the server, `src/lib/mobile.ts` answers each screen, and `src/app/api/mobile/act` runs the same actions the website uses, so a rule only lives in one place.
 - Times are minutes after midnight on the salon's own clock. The server does the time zone work.
 - Email and password go straight to Firebase. Google sign-in opens the website in a browser sheet and comes back with a code that only this app can use. The session is kept in the phone's secure storage.
-- Deposits open Stripe's own page. The app notices when the money arrives.
+- Deposits, full payments and tips open Stripe's own page. The app notices when the money arrives.
 
 ## Not in the app
 
-- Push notifications, saved cards, tips, and photos in reviews or messages
-- Changing the menu, salon photos and online booking rules. Owners do that on the website
+- Push notifications, saved cards and sign in with Apple
+- Listing a new salon, reports and the admin panel. Those are on the website
