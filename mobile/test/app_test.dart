@@ -9,6 +9,7 @@ import 'package:saloonbooking/api.dart';
 import 'package:saloonbooking/format.dart';
 import 'package:saloonbooking/main.dart';
 import 'package:saloonbooking/models.dart';
+import 'package:saloonbooking/screens/work_manage.dart';
 
 class MemoryVault implements Vault {
   MemoryVault([Map<String, String>? start]) : kept = {...?start};
@@ -22,16 +23,17 @@ class MemoryVault implements Vault {
 const place = {'slug': 'copper', 'name': 'Copper & Comb', 'area': 'Canal Street', 'address': '18 Canal Street', 'phone': '555', 'photo': null, 'about': '', 'cancelHours': 24};
 const ama = {'id': 'a1', 'name': 'Ama Boateng', 'title': 'Colour', 'photo': null};
 const look = {'key': 'bob', 'name': 'Blunt bob', 'group': 'Short', 'photo': '/x.jpg', 'pos': 'center', 'about': 'A line.', 'service': 'Cut', 'min': 45, 'fromCents': 4800};
-Map<String, dynamic> visit(String status) => {
+Map<String, dynamic> visit(String status, {bool canTip = false}) => {
   'ref': 'SB-1', 'status': status, 'title': 'Cut', 'note': '', 'lines': [{'name': 'Cut', 'cents': 4800}], 'serviceIds': ['s1'], 'date': '2027-01-14', 'start': 780, 'end': 825,
-  'startsAt': '2027-01-14T18:00:00.000Z', 'endsAt': '2027-01-14T18:45:00.000Z', 'totalCents': 4800, 'depositCents': 0, 'deposit': null, 'heldUntil': null, 'upcoming': true, 'canChange': true, 'reviewed': false, 'salon': place, 'stylist': ama,
+  'startsAt': '2027-01-14T18:00:00.000Z', 'endsAt': '2027-01-14T18:45:00.000Z', 'totalCents': 4800, 'depositCents': 0, 'deposit': null, 'heldUntil': null, 'upcoming': true, 'canChange': true, 'reviewed': false, 'tipCents': 0, 'canTip': canTip, 'salon': place, 'stylist': ama,
 };
 Map<String, dynamic> me([Map? work]) => {'name': 'Maya Torres', 'email': 'maya@example.com', 'phone': '555 0142', 'area': '', 'photo': null, 'hair': {}, 'prefs': {}, 'unread': 0, 'looks': 0, 'salons': 0, 'toReview': 0, 'work': work, 'invites': []};
 
 /// A server that only knows what these tests ask it. Keeps what the app sent.
 class Server {
-  Server({this.work, this.fail = const {}});
+  Server({this.work, this.fail = const {}, this.answers = const {}});
   final Map? work;
+  final Map<String, Map> answers;
   final Map<String, (int, Map<String, dynamic>)> fail;
   final sent = <String, String>{}, tokens = <String?>[];
   late final client = MockClient((req) async {
@@ -39,6 +41,7 @@ class Server {
     tokens.add(req.headers['Authorization']);
     if (req.method == 'POST') sent[path] = req.body;
     if (fail[path] case (final code, final body)?) return _json(body, code);
+    if (answers[path] case final body?) return _json(body);
     return switch (path) {
       'config' => _json({'firebaseKey': 'k', 'firebaseEmulator': null, 'demo': true, 'site': '', 'looks': [look], 'lookGroups': ['Short'], 'categories': [], 'reviewTags': [], 'services': ['Cut'], 'areas': [], 'today': '2027-01-14'}),
       'session' => _json({'token': 'secret'}),
@@ -118,6 +121,25 @@ void main() {
     expect(vault.kept, isEmpty);
   });
 
+  test('deleting an account asks Firebase about the password first, then forgets the session', () async {
+    final asked = <String>[], vault = MemoryVault({'token': 'x'}), server = Server(answers: {'act/delete-account': {'to': '/delete-account?done=1'}});
+    var right = false;
+    final s = Session(vault: vault, client: MockClient((r) async {
+      asked.add(r.url.path.split('/').last);
+      if (r.url.host == 'identitytoolkit.googleapis.com') return http.Response(jsonEncode(right ? {'idToken': 'proof'} : {'error': {'message': 'INVALID_LOGIN_CREDENTIALS'}}), right ? 200 : 400);
+      return http.Response.fromStream(await server.client.send(http.Request(r.method, r.url)..headers.addAll(r.headers)..bodyBytes = r.bodyBytes));
+    }));
+    await s.start();
+    await expectLater(s.deleteAccount('wrong'), throwsA(isA<Problem>()));
+    expect(s.signedIn, true);
+    expect(asked, isNot(contains('delete-account')));
+    right = true;
+    await s.deleteAccount('right');
+    expect(server.sent['act/delete-account'], contains('proof'));
+    expect(s.signedIn, false);
+    expect(vault.kept, isEmpty);
+  });
+
   testWidgets('sign-up sends what was typed to Firebase, then asks for the email to be confirmed', (t) async {
     final sent = <String, Map>{};
     final server = Server();
@@ -184,6 +206,56 @@ void main() {
     expect(find.text('Your Thursday'), findsOneWidget);
     expect(find.text('Free for 35 min'), findsOneWidget);
     expect(find.text('Maya T.'), findsNWidgets(2));
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a finished visit is reviewed and tipped in one go', (t) async {
+    t.binding.defaultBinaryMessenger.setMockMessageHandler('dev.flutter.pigeon.url_launcher_android.UrlLauncherApi.openUrlInApp', (m) async => null);
+    final done = visit('done', canTip: true)..addAll({'upcoming': false, 'canChange': false});
+    final server = Server(answers: {'bookings': {'due': [], 'live': [], 'waiting': [], 'past': [done]}, 'act/review': {'to': 'https://pay.example/cs_1'}});
+    final s = await open(t, server, vault: MemoryVault({'token': 'x'}));
+    s.tab.value = 3;
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.text('Review'));
+    await t.tap(find.text('Review'));
+    await t.pumpAndSettle();
+    await t.tap(find.bySemanticsLabel('4 stars'));
+    await t.ensureVisible(find.text(r'$5'));
+    await t.pumpAndSettle();
+    await t.tap(find.text(r'$5'));
+    await t.pumpAndSettle();
+    await t.tap(find.textContaining(r'tip $5'));
+    await t.pump(const Duration(seconds: 1));
+    for (final part in ['name="rating"\r\n\r\n4', 'name="tip"\r\n\r\n5', 'name="ref"\r\n\r\nSB-1']) {
+      expect(server.sent['act/review'], contains(part));
+    }
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('an owner changes a price from the phone, and nothing else about the service moves', (t) async {
+    final day = {'start': 540, 'end': 1080};
+    final server = Server(work: {'salon': 'Copper & Comb', 'role': 'owner'}, answers: {
+      'staff/hours': {'chairs': [ama], 'chair': ama, 'today': '2027-01-14', 'owner': true},
+      'staff/setup': {
+        'salon': {...place, 'gallery': [], 'status': 'live'},
+        'menu': [{'id': 's1', 'name': 'Root colour', 'category': 'Colour', 'cents': 11000, 'apply': 45, 'develop': 35, 'finish': 40, 'does': ['a1']}],
+        'team': [{...ama, 'share': 50, 'serviceIds': ['s1'], 'hours': {'1': day}, 'login': null, 'invited': null}],
+        'groups': [{'name': 'Hair', 'services': ['Cut']}, {'name': 'Colour', 'services': ['Root colour']}],
+      },
+      'act/staff-service': {'ok': 'Saved.'},
+    });
+    await open(t, server, vault: MemoryVault({'token': 'x', 'atWork': 'yes'}));
+    Navigator.of(t.element(find.text('Your Thursday'))).push(MaterialPageRoute(builder: (_) => const MenuScreen()));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Root colour'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).at(1), '115.50');
+    await t.tap(find.bySemanticsLabel('More developing time'));
+    await t.tap(find.text('Save service'));
+    await t.pumpAndSettle();
+    for (final part in ['name="id"\r\n\r\ns1', 'name="price"\r\n\r\n115.50', 'name="category"\r\n\r\nColour', 'name="apply"\r\n\r\n45', 'name="develop"\r\n\r\n40', 'name="finish"\r\n\r\n40', 'name="does"\r\n\r\na1']) {
+      expect(server.sent['act/staff-service'], contains(part));
+    }
     await t.pumpWidget(const SizedBox());
   });
 

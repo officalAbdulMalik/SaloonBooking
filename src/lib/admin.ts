@@ -1,7 +1,7 @@
 import "server-only";
 import { and, count, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { getDb } from "@/db";
-import { bookings, contactMessages, payments, platformSettings, reviews, salons, services, stylistHours, stylists, users } from "@/db/schema";
+import { bookings, contactMessages, payments, platformSettings, reviews, salons, services, stylistHours, stylists, tips, users } from "@/db/schema";
 import { sweepHolds } from "./booking";
 import { HOME_TZ } from "./market";
 import { addDays, dayMonth, toInstant, toLocal, today, weekday } from "./time";
@@ -99,12 +99,22 @@ export async function customerRows() {
 export async function depositRows(month: string) {
   const db = await getDb();
   const next = addDays(`${month}-28`, 5).slice(0, 7);
-  return db
-    .select({ id: payments.id, ref: bookings.ref, salon: salons.name, cents: payments.cents, status: payments.status, createdAt: payments.createdAt })
+  const within = (at: typeof payments.createdAt | typeof tips.createdAt) => and(gte(at, toInstant(`${month}-01`, 0, HOME_TZ)), lt(at, toInstant(`${next}-01`, 0, HOME_TZ)));
+  const thanks = await db
+    .select({ id: tips.id, ref: bookings.ref, salon: salons.name, cents: tips.cents, status: tips.status, createdAt: tips.createdAt })
+    .from(tips)
+    .innerJoin(bookings, eq(bookings.id, tips.bookingId))
+    .innerJoin(salons, eq(salons.id, bookings.salonId))
+    .where(within(tips.createdAt))
+    .orderBy(sql`${tips.createdAt} desc`)
+    .limit(200);
+  const paid = await db
+    .select({ id: payments.id, ref: bookings.ref, salon: salons.name, cents: payments.cents, back: payments.refundCents, status: payments.status, createdAt: payments.createdAt })
     .from(payments)
     .innerJoin(bookings, eq(bookings.id, payments.bookingId))
     .innerJoin(salons, eq(salons.id, bookings.salonId))
-    .where(and(gte(payments.createdAt, toInstant(`${month}-01`, 0, HOME_TZ)), lt(payments.createdAt, toInstant(`${next}-01`, 0, HOME_TZ))))
+    .where(within(payments.createdAt))
     .orderBy(sql`${payments.createdAt} desc`)
     .limit(200);
+  return [...paid.map((p) => ({ ...p, kind: "Booking" })), ...thanks.map((t) => ({ ...t, back: null, kind: "Tip" }))].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 }

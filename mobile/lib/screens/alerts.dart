@@ -29,6 +29,7 @@ Future<void> openPath(BuildContext context, String path) async {
       final id = u.queryParameters['id'], sel = u.queryParameters['sel'];
       if (p.last == 'messages' && id != null) go(ChatScreen(id, side: 'salon'));
       if (sel != null) go(ClientScreen(visit: sel));
+      if (id == null && sel == null && nav.mounted) nav.popUntil((r) => r.isFirst);
   }
 }
 
@@ -85,7 +86,7 @@ class AlertsScreen extends StatelessWidget {
     'alerts',
     every: const Duration(seconds: 30),
     frame: 'Home',
-    make: (j) => (offers: listOf(j['offers'], Waiting.from), unread: j['unread'] as int, items: listOf(j['items'], (i) => (kind: i['kind'] as String, title: i['title'] as String, body: i['body'] as String, path: i['path'] as String, at: DateTime.parse(i['at'])))),
+    make: (j) => (offers: listOf(j['offers'], Waiting.from), unread: j['unread'] as int, items: _news(j['items'])),
     builder: (context, d, _) => Sheet(
       bar: 'Home',
       title: d.offers.isEmpty ? 'Notifications' : 'A gap opened up',
@@ -94,24 +95,49 @@ class AlertsScreen extends StatelessWidget {
         for (final w in d.offers) OfferCard(w, key: ValueKey('${w.id}${w.offer!.start}')),
         Head(d.offers.isEmpty ? 'Latest' : 'Earlier', link: d.unread > 0 ? '${d.unread} unread' : 'Messages', onTap: () => push(context, const ChatsScreen())),
         if (d.items.isEmpty) Text('Nothing yet. Confirmations, messages and openings show up here.', style: muted(16)),
-        Column(children: [
-          for (final i in d.items)
-            InkWell(
+        Column(children: [for (final i in d.items) _Row(i)]),
+      ],
+    ),
+  );
+}
+
+typedef _News = ({String kind, String title, String body, String path, DateTime at});
+List<_News> _news(dynamic list) => listOf<_News>(list, (i) => (kind: i['kind'], title: i['title'], body: i['body'], path: i['path'], at: DateTime.parse(i['at'])));
+
+/// The bell on the salon side: bookings, moves, cancellations and messages.
+class WorkAlertsScreen extends StatelessWidget {
+  const WorkAlertsScreen({super.key});
+  @override
+  Widget build(BuildContext context) => Load(
+    'staff/alerts',
+    every: const Duration(seconds: 30),
+    frame: 'My day',
+    make: (j) => _news(j['items']),
+    builder: (context, list, _) => Sheet(
+      bar: 'My day',
+      title: 'Notifications',
+      tabs: const WorkTabs(0),
+      children: [if (list.isEmpty) Text('Nothing yet. New bookings, moves and cancellations show up here.', style: muted(16)) else Column(children: [for (final i in list) _Row(i)])],
+    ),
+  );
+}
+
+class _Row extends StatelessWidget {
+  const _Row(this.i);
+  final _News i;
+  @override
+  Widget build(BuildContext context) => InkWell(
               onTap: () => openPath(context, i.path),
               child: Container(
                 padding: const EdgeInsets.symmetric(vertical: 14),
                 decoration: const BoxDecoration(border: Border(top: BorderSide(color: C.line))),
                 child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  CircleAvatar(radius: 22, backgroundColor: switch (i.kind) { 'review' => C.sand, 'trim' => C.quiet, _ => C.pale }, child: Ico(switch (i.kind) { 'chat' => 'chat', 'review' => 'star', 'trim' => 'cut', 'invite' => 'users', 'live' => 'store', _ => 'check' })),
+                  CircleAvatar(radius: 22, backgroundColor: switch (i.kind) { 'review' => C.sand, 'trim' || 'cancelled' => C.quiet, _ => C.pale }, child: Ico(switch (i.kind) { 'chat' => 'chat', 'cancelled' => 'x', 'moved' => 'cal', 'review' => 'star', 'trim' => 'cut', 'invite' => 'users', 'live' => 'store', _ => 'check' })),
                   const SizedBox(width: 14),
                   Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(i.title, style: strong()), if (i.body.isNotEmpty) Text(i.body, maxLines: 2, overflow: TextOverflow.ellipsis, style: muted())])),
                   const SizedBox(width: 8),
                   Text(ago(i.at), style: muted(14)),
                 ]),
               ),
-            ),
-        ]),
-      ],
-    ),
   );
 }

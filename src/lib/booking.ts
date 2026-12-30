@@ -96,6 +96,8 @@ export type NewBooking = {
   walkIn?: { clientId?: string; name: string; phone: string };
   /** Ask for the salon’s deposit. The visit then holds its time as unpaid until the money arrives. */
   deposit?: boolean;
+  /** Pay the whole price now instead of only the deposit. */
+  payAll?: boolean;
 };
 
 export async function createBooking(db: Db, b: NewBooking, now = new Date()): Promise<Booking> {
@@ -133,7 +135,8 @@ async function insertBooking(tx: Tx, b: NewBooking, now: Date): Promise<Booking>
   }
 
   const total = picked.reduce((n, s) => n + s.priceCents, 0);
-  const deposit = b.user && b.deposit ? depositFor(salon, minutes, total) : 0;
+  const asked = b.user && b.deposit ? depositFor(salon, minutes, total) : 0;
+  const deposit = asked && b.payAll ? total : asked;
   const [row] = await tx
     .insert(bookings)
     .values({
@@ -211,17 +214,20 @@ export async function cancelBooking(db: Db, booking: Booking, salon: Salon, by: 
       .returning();
     if (!done.length) throw new BookingError("This booking can’t be cancelled any more.");
     // A request the salon never accepted always gets its deposit back.
-    const kept = late && booking.status === "confirmed" ? await paidFor(tx, booking.id) : 0;
-    const refund = kept ? 0 : await owe(tx, [booking.id]);
+    const { kept, refund } = late && booking.status === "confirmed" ? await keepDeposit(tx, booking.id) : { kept: 0, refund: await owe(tx, [booking.id]) };
     await tell(tx, "cancelled", booking.id, salon, by, { refund, kept });
     await tx.delete(chairTime).where(eq(chairTime.bookingId, booking.id));
   });
   await offerGaps(db, salon, toLocal(booking.startsAt, salon.timezone).date, now);
 }
 
-async function paidFor(tx: Tx, bookingId: string) {
-  const [p] = await tx.select().from(payments).where(and(eq(payments.bookingId, bookingId), eq(payments.status, "paid")));
-  return p?.cents ?? 0;
+/** The salon keeps the deposit after a late cancellation or a missed visit. Whatever was paid on top goes back. */
+export async function keepDeposit(tx: Tx, bookingId: string) {
+  const [p] = await tx.select().from(payments).where(and(eq(payments.bookingId, bookingId), eq(payments.status, "paid"))).for("update");
+  if (!p) return { kept: 0, refund: 0 };
+  const kept = Math.min(p.keepCents ?? p.cents, p.cents);
+  if (kept < p.cents) await tx.update(payments).set({ status: "refund_due", refundCents: p.cents - kept, updatedAt: new Date() }).where(eq(payments.id, p.id));
+  return { kept, refund: p.cents - kept };
 }
 /** Marks deposits to go back. The refund itself is sent afterwards, and tried again until it works. */
 async function owe(tx: Tx, bookingIds: string[]) {

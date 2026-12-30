@@ -6,6 +6,7 @@ import '../format.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets/icons.dart';
+import '../widgets/photo.dart';
 import '../widgets/ui.dart';
 import 'bookings.dart';
 import 'welcome.dart';
@@ -59,7 +60,7 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-typedef _Said = ({String id, bool mine, String body, String date, int min});
+typedef _Said = ({String id, bool mine, String body, String? photo, String date, int min});
 
 class _ChatScreenState extends State<ChatScreen> {
   final _text = TextEditingController();
@@ -74,12 +75,14 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
-  Future<void> _send() async {
+  Future<void> _send({bool picture = false}) async {
     final body = _text.text.trim();
-    if (body.isEmpty || _busy) return;
+    if (_busy || (body.isEmpty && !picture)) return;
     setState(() => _busy = true);
     try {
-      await _s.act(widget.side == 'salon' ? 'staff-chat-send' : 'chat-send', {'id': widget.id, 'body': body});
+      final photo = picture ? await pickPhoto(size: 1400) : null;
+      if (picture && photo == null) return;
+      await _s.act(widget.side == 'salon' ? 'staff-chat-send' : 'chat-send', {'id': widget.id, 'body': body}, photo: photo);
       _text.clear();
     } on Problem catch (e) {
       if (mounted) say(context, e.message);
@@ -94,7 +97,7 @@ class _ChatScreenState extends State<ChatScreen> {
     query: {'id': widget.id, 'side': widget.side},
     every: const Duration(seconds: 5),
     frame: 'Messages',
-    make: (j) => (name: j['name'] as String, photo: j['photo'] as String?, about: j['about'] as String, phone: j['phone'] as String? ?? '', today: j['today'] as String, next: j['next'] == null ? null : Visit.from(j['next']), messages: listOf<_Said>(j['messages'], (m) => (id: m['id'], mine: m['mine'], body: m['body'], date: m['date'], min: m['min']))),
+    make: (j) => (name: j['name'] as String, photo: j['photo'] as String?, about: j['about'] as String, phone: j['phone'] as String? ?? '', today: j['today'] as String, next: j['next'] == null ? null : Visit.from(j['next']), messages: listOf<_Said>(j['messages'], (m) => (id: m['id'], mine: m['mine'], body: m['body'], photo: m['photo'], date: m['date'], min: m['min']))),
     builder: (context, d, _) {
       final list = d.messages.reversed.toList();
       return Scaffold(
@@ -124,7 +127,18 @@ class _ChatScreenState extends State<ChatScreen> {
                         final m = list[i], day = i == list.length - 1 || list[i + 1].date != m.date;
                         return Column(crossAxisAlignment: m.mine ? CrossAxisAlignment.end : CrossAxisAlignment.start, children: [
                           if (day) Center(child: Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: Text(m.date == d.today ? 'Today' : longDay(m.date), style: muted(14)))),
-                          Semantics(
+                          if (m.photo != null)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: Semantics(
+                                button: true,
+                                child: GestureDetector(
+                                  onTap: () => push(context, _Picture(m.photo!)),
+                                  child: ClipRRect(borderRadius: BorderRadius.circular(14), child: SizedBox(width: 150, height: 190, child: Pic(m.photo, label: 'Photo from ${m.mine ? 'you' : d.name}'))),
+                                ),
+                              ),
+                            ),
+                          if (m.body.isNotEmpty) Semantics(
                             label: '${m.mine ? 'You' : d.name}, ${clock(m.min)}',
                             child: Container(
                               margin: const EdgeInsets.only(bottom: 10),
@@ -142,6 +156,8 @@ class _ChatScreenState extends State<ChatScreen> {
               padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
               decoration: const BoxDecoration(border: Border(top: BorderSide(color: C.line))),
               child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                RoundButton('plus', 'Send a photo', () => _send(picture: true), size: 50, bg: C.ground),
+                const SizedBox(width: 8),
                 Expanded(child: Semantics(label: 'Message', child: TextField(controller: _text, minLines: 1, maxLines: 5, maxLength: 2000, textCapitalization: TextCapitalization.sentences, decoration: InputDecoration(hintText: 'Write to ${widget.side == 'salon' ? first(d.name) : d.name}', fillColor: C.ground, counterText: '')))),
                 const SizedBox(width: 10),
                 RoundButton('right', 'Send', _send, bg: _busy ? C.muted : C.open, color: Colors.white, size: 50),
@@ -151,5 +167,19 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
       );
     },
+  );
+}
+
+/// One photo, filling the screen. Pinch to look closer.
+class _Picture extends StatelessWidget {
+  const _Picture(this.path);
+  final String path;
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: C.ink,
+    body: Stack(fit: StackFit.expand, children: [
+      Positioned.fill(child: InteractiveViewer(maxScale: 5, child: Image.network(App.read(context).asset(path), fit: BoxFit.contain, semanticLabel: 'Photo'))),
+      SafeArea(child: Align(alignment: Alignment.topLeft, child: Padding(padding: const EdgeInsets.all(20), child: RoundButton('x', 'Close', () => Navigator.pop(context))))),
+    ]),
   );
 }

@@ -203,6 +203,13 @@ class Session extends ChangeNotifier {
     await _forget();
   }
 
+  /// Deletes the account for good. The password is asked for again, so a borrowed phone isn't enough.
+  Future<void> deleteAccount(String password) async {
+    final proof = await _firebase('signInWithPassword', {'email': me!.email, 'password': password, 'returnSecureToken': true});
+    await act('delete-account', {'token': proof['idToken']});
+    await _forget();
+  }
+
   Future<void> _forget() async {
     _token = null;
     me = null;

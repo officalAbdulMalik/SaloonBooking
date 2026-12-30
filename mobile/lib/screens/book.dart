@@ -186,6 +186,7 @@ class ConfirmScreen extends StatefulWidget {
 class _ConfirmScreenState extends State<ConfirmScreen> {
   late final _name = TextEditingController(text: App.read(context).me?.name), _phone = TextEditingController(text: App.read(context).me?.phone);
   final _note = TextEditingController();
+  bool _all = false;
   @override
   void dispose() {
     for (final c in [_name, _phone, _note]) {
@@ -196,10 +197,10 @@ class _ConfirmScreenState extends State<ConfirmScreen> {
 
   Future<void> _book() async {
     final s = App.read(context), nav = Navigator.of(context), d = widget.d;
-    final out = await s.act('book', {'salon': d.salon.slug, 'services': widget.services.join(','), 'stylist': widget.who.id, 'date': widget.date, 'start': widget.start, 'name': _name.text, 'phone': _phone.text, 'note': _note.text});
+    final out = await s.act('book', {'salon': d.salon.slug, 'services': widget.services.join(','), 'stylist': widget.who.id, 'date': widget.date, 'start': widget.start, 'name': _name.text, 'phone': _phone.text, 'note': _note.text, 'pay': _all ? 'all' : 'deposit'});
     final to = out['to'] as String;
     if (!to.startsWith('/')) {
-      // Stripe's own page takes the deposit. The visit holds its time meanwhile, and its screen notices when the money arrives.
+      // Stripe's own page takes the card. The visit holds its time meanwhile, and its screen notices when the money arrives.
       final due = listOf((await s.get('bookings'))['due'], Visit.from).where((v) => v.deposit?.url == to).firstOrNull;
       nav.popUntil((r) => r.isFirst);
       s.tab.value = 3;
@@ -215,12 +216,12 @@ class _ConfirmScreenState extends State<ConfirmScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final d = widget.d, at = widget.start, end = at + d.minutes, pay = d.deposit > 0;
+    final d = widget.d, at = widget.start, end = at + d.minutes, pay = d.deposit > 0, choice = pay && d.deposit < d.total, now = _all && choice ? d.total : d.deposit;
     return Sheet(
       bar: 'Back to times',
       title: pay ? 'Confirm and pay' : 'Check it and book',
       gap: 16,
-      foot: Foot([Btn.big(pay ? 'Pay ${money(d.deposit)} and book' : 'Book it', _book)]),
+      foot: Foot([Btn.big(pay ? 'Pay ${money(now)} and book' : 'Book it', _book)]),
       children: [
         CardBox(
           pad: 18,
@@ -233,7 +234,12 @@ class _ConfirmScreenState extends State<ConfirmScreen> {
             Amount('Total', money(d.total), bold: true),
           ]),
         ),
-        Note(color: C.pale, ink: C.deep, title: pay ? '${money(d.deposit)} deposit now' : 'Pay at the salon', text: pay ? 'Then ${money(d.total - d.deposit)} at the salon. You get it back if you cancel at least ${d.salon.cancelHours} hours before.' : 'Nothing is taken now.'),
+        if (choice) ...[
+          Choose(on: !_all, title: 'Pay a ${money(d.deposit)} deposit now', sub: '${money(d.total - d.deposit)} at the salon', onTap: () => setState(() => _all = false)),
+          Choose(on: _all, title: 'Pay ${money(d.total)} now', sub: 'Nothing to do on the day', onTap: () => setState(() => _all = true)),
+          Text('You pay by card on Stripe’s page. Cancel at least ${d.salon.cancelHours} hours before and it all comes back.${_all ? ' After that the salon keeps ${money(d.deposit)} and the rest comes back.' : ''}', style: muted(14)),
+        ] else
+          Note(color: C.pale, ink: C.deep, title: pay ? '${money(d.deposit)} now' : 'Pay at the salon', text: pay ? 'That’s the whole price. You get it back if you cancel at least ${d.salon.cancelHours} hours before.' : 'Nothing is taken now.'),
         Field('Full name', _name, autofill: AutofillHints.name),
         Field('Mobile number', _phone, max: 30, type: TextInputType.phone, autofill: AutofillHints.telephoneNumber, help: 'Only so the salon can reach you'),
         Field('Anything ${first(widget.who.name)} should know?', _note, lines: 3, max: 500, hint: 'Allergies, past colour, or how chatty you feel'),

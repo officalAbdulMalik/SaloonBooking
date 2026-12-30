@@ -1,3 +1,4 @@
+import { deleteAccount } from "@/actions/auth";
 import * as customer from "@/actions/customer";
 import * as panel from "@/actions/panel";
 import { appToken } from "@/lib/auth";
@@ -9,11 +10,13 @@ const form = (act: (was: object, form: FormData) => Promise<Result>): Act => (f)
 /** The phone app does things through the same actions as the website, so every rule is checked in one place. */
 const ACTS: Record<string, Act> = {
   save: (f) => customer.toggleSaved(f.get("kind") as "salon" | "look", String(f.get("key"))),
+  "delete-account": (f) => deleteAccount(String(f.get("token"))),
   book: form(customer.book),
   drop: customer.dropMine,
   cancel: form(customer.cancelMine),
   move: form(customer.moveMine),
   review: form(customer.review),
+  tip: form(customer.leaveTip),
   "waitlist-join": form(customer.joinWaitlist),
   "waitlist-leave": customer.leaveWaitlist,
   "waitlist-answer": form(customer.answer),
@@ -34,6 +37,15 @@ const ACTS: Record<string, Act> = {
   "staff-notes": form(panel.saveNotes),
   "staff-hours": form(panel.saveStylist),
   "staff-rules": form(panel.saveRules),
+  "staff-remove": form(panel.removeStylist),
+  "staff-service": form(panel.saveService),
+  "staff-service-remove": panel.removeService,
+  "staff-page": form(panel.savePage),
+  "staff-photo": form(panel.salonPhoto),
+  "staff-invite": form(panel.inviteStylist),
+  "staff-login-end": panel.endLogin,
+  "staff-deposit": form(panel.saveDeposit),
+  "staff-stripe": form(panel.connectStripe),
   "staff-chat-open": panel.chatWith,
   "staff-chat-send": form(panel.reply),
 };

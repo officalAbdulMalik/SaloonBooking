@@ -4,7 +4,7 @@ import { reportReview } from "@/actions/panel";
 import { Columns, Rows } from "@/components/bars";
 import { Head } from "@/components/shell";
 import { ActionForm, Submit } from "@/components/submit";
-import { button, Empty, Label, Section, Table, Tag } from "@/components/ui";
+import { button, Empty, Label, Photo, Section, Table, Tag } from "@/components/ui";
 import { getDb } from "@/db";
 import { bookings, reviews, users } from "@/db/schema";
 import { requireSalon } from "@/lib/auth";
@@ -72,6 +72,7 @@ export default async function Reports() {
               <li key={r.id} className="flex flex-col gap-1.5 border-t border-line py-4">
                 <div className="flex justify-between gap-3"><strong className="font-semibold">{name || "A customer"}, {r.rating} out of 5</strong>{r.status !== "live" && <Tag tone="warn">{r.status === "reported" ? "Reported" : "Taken down"}</Tag>}</div>
                 <p>{r.body || r.tags.join(", ") || "No words, just stars."}</p>
+                {r.photo && <span className="relative block h-[180px] w-[150px] overflow-hidden rounded-xl"><Photo src={r.photo} alt={`Photo from ${name?.split(" ")[0] || "a customer"}`} sizes="150px" /></span>}
                 <span className="text-sm text-muted">{title}, {dayMonth(toLocal(r.createdAt, salon.timezone).date)}</span>
                 {r.status === "live" && <details><summary className="py-1 text-sm font-semibold text-muted">Report it</summary><ActionForm action={reportReview} label="Report this review" className="flex flex-col items-start gap-3 pt-2"><input type="hidden" name="id" value={r.id} /><Label label="What’s wrong with it?" className="w-full"><input name="reason" className="field" required minLength={5} maxLength={300} /></Label><Submit kind="line">Send report</Submit></ActionForm></details>}
               </li>

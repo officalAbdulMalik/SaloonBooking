@@ -3,13 +3,14 @@ import { eq } from "drizzle-orm";
 import { generateKeyPair, SignJWT, UnsecuredJWT } from "jose";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { connect, migrate, type Db } from "@/db";
-import { bookings, chairTime, memberships, outbox, payments, salons, services, stylistHours, stylists, stylistServices, users, waitlist, type Salon, type User } from "@/db/schema";
-import { cancelBooking, createBooking, moveBooking, sweepHolds } from "@/lib/booking";
+import { bookings, chairTime, clients, conversations, memberships, outbox, payments, reviews, salons, services, stylistHours, stylists, stylistServices, tips, users, waitlist, type Salon, type User } from "@/db/schema";
+import { cancelBooking, createBooking, keepDeposit, moveBooking, sweepHolds } from "@/lib/booking";
+import { cannotErase, eraseUser } from "@/lib/erase";
 import { chats, openChat, readChat, say } from "@/lib/chat";
 import { whoIs } from "@/lib/firebase";
 import { html } from "@/lib/mail";
 import { flushOutbox, nudgeTrims, remind } from "@/lib/notices";
-import { checkOpenPayments, sendRefunds, settlePayment, skipDeposit, startPayment } from "@/lib/payments";
+import { canTip, checkOpenPayments, heldOf, returnedOf, sendRefunds, settlePayment, skipDeposit, startPayment, startTip, tipsOf } from "@/lib/payments";
 import { signedByStripe } from "@/lib/stripe";
 
 let raw: Awaited<ReturnType<typeof connect>>;
@@ -176,6 +177,52 @@ it("refunds a deposit in time or when the salon cancels, and keeps it after the 
   expect(await go("salon", late)).toEqual(["refund_due", true, false]);
 });
 
+it("returns everything above the deposit when somebody who paid in full cancels late or doesn’t come", async () => {
+  const s = stripe();
+  s.pay();
+  const paidUp = async () => {
+    await raw.exec("TRUNCATE bookings, outbox CASCADE");
+    const b = await createBooking(db, { salon, serviceIds: [colour], stylistId: chair, date: day, start: 600, source: "search", user: maya, deposit: true, payAll: true }, now);
+    expect(b.depositCents).toBe(11000);
+    await startPayment(db, b, salon, maya);
+    await settlePayment(db, "cs_1");
+    return (await db.select().from(bookings))[0];
+  };
+  const money = async () => { const [p] = await db.select().from(payments); return [p.status, heldOf(p), returnedOf(p)]; };
+  await cancelBooking(db, await paidUp(), salon, "customer", new Date("2027-01-14T10:00:00Z"));
+  expect(await money()).toEqual(["refund_due", 3000, 8000]);
+  const said = (await db.select().from(outbox)).find((m) => m.subject.startsWith("Cancelled"))!.body;
+  expect(said).toMatch(/they keep the \$30 deposit/);
+  expect(said).toMatch(/\$80 is on its way back/);
+  await sendRefunds(db);
+  expect(s.calls.at(-1)).toMatch(/refunds .*amount=8000/);
+  expect(await money()).toEqual(["refunded", 3000, 8000]);
+
+  const missed = await paidUp();
+  await db.transaction((tx) => keepDeposit(tx, missed.id));
+  expect(await money()).toEqual(["refund_due", 3000, 8000]);
+  await cancelBooking(db, await paidUp(), salon, "customer", now);
+  expect(await money()).toEqual(["refund_due", 0, 11000]);
+});
+
+it("takes one tip for a finished visit, and none before it", async () => {
+  const s = stripe();
+  const b = await book();
+  expect(canTip(b, salon, 0)).toBe(false);
+  const done = { ...b, status: "done" as const };
+  expect(canTip(done, salon, 0)).toBe(true);
+  expect(canTip(done, { ...salon, takesDeposits: false }, 0)).toBe(false);
+  expect(await startTip(db, done, salon, maya, 500)).toBe(s.page.url);
+  expect(decodeURIComponent(s.calls[0]).replaceAll("+", " ")).toMatch(/Tip for Ama at Copper & Comb.*unit_amount\]=500.*\[destination\]=acct_1/);
+  await settlePayment(db, "cs_1");
+  expect((await tipsOf(db, [b.id])).size).toBe(0);
+  s.pay();
+  await checkOpenPayments(db, new Date(Date.now() + HOUR));
+  expect((await tipsOf(db, [b.id])).get(b.id)).toBe(500);
+  expect(await startTip(db, done, salon, maya, 300)).toBeNull();
+  expect(await db.select().from(tips)).toHaveLength(1);
+});
+
 it("books without a deposit when the payment page can’t be opened", async () => {
   stripe().break();
   const b = await book(maya, 600, true);
@@ -225,4 +272,24 @@ it("keeps a conversation private, counts what is unread, and emails once until i
   expect((await chats(db, { salonId: salon.id }))[0].unread).toBe(0);
   await say(db, id, { userId: maya.id }, "three");
   expect(await mail()).toHaveLength(2);
+});
+
+it("deletes a person but leaves the salon its visit, with nobody’s name on it", async () => {
+  const visit = await book();
+  expect(await cannotErase(db, maya, now)).toContain("still have a visit booked");
+  await db.update(bookings).set({ status: "done", note: "Allergic to PPD" }).where(eq(bookings.id, visit.id));
+  await db.insert(reviews).values({ bookingId: visit.id, salonId: salon.id, userId: maya.id, rating: 5, body: "Maya was here" });
+  await openChat(db, salon.id, maya.id);
+  expect(await cannotErase(db, maya, now)).toBeNull();
+  const [ama] = await db.select().from(users).where(eq(users.email, "ama@example.com"));
+  expect(await cannotErase(db, ama, now)).toContain("You run Copper & Comb");
+
+  await eraseUser(db, maya);
+  expect(await db.select().from(users).where(eq(users.id, maya.id))).toEqual([]);
+  expect((await db.select().from(bookings))[0]).toMatchObject({ userId: null, note: "", totalCents: 11000, status: "done" });
+  expect((await db.select().from(clients))[0]).toMatchObject({ userId: null, name: "Deleted customer", phone: "", email: "", notes: "" });
+  expect(await db.select().from(reviews)).toEqual([]);
+  expect(await db.select().from(conversations)).toEqual([]);
+  expect((await mail()).filter((m) => m.startsWith("maya@"))).toEqual([]);
+  expect(await db.select().from(users).where(eq(users.id, noor.id))).toHaveLength(1);
 });

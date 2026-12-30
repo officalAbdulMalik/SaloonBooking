@@ -1,6 +1,7 @@
 "use client";
 
-import { startTransition, useActionState, useRef, useState } from "react";
+import { startTransition, useActionState, useEffect, useRef, useState } from "react";
+import { Icon } from "./icon";
 import { FormError } from "./submit";
 import { Button } from "./ui";
 
@@ -52,5 +53,50 @@ export function PhotoForm({ action, spot, label, remove, removeLabel = "Remove" 
       </div>
       <FormError>{state.error}</FormError>
     </div>
+  );
+}
+
+/** A photo that goes along with the rest of a form, such as a review or a message. */
+export function PhotoField({ label, compact = false }: { label: string; compact?: boolean }) {
+  const pick = useRef<HTMLInputElement>(null);
+  const [shown, setShown] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
+  useEffect(() => {
+    const form = pick.current?.form;
+    const clear = () => setShown(null);
+    form?.addEventListener("reset", clear);
+    return () => form?.removeEventListener("reset", clear);
+  }, []);
+  useEffect(() => () => { if (shown) URL.revokeObjectURL(shown); }, [shown]);
+  return (
+    <>
+      <input
+        ref={pick} type="file" name="photo" accept="image/*" aria-label={label} className="sr-only" tabIndex={-1}
+        onChange={async (e) => {
+          const input = e.currentTarget;
+          const file = input.files?.[0];
+          if (!file) return setShown(null);
+          setReading(true);
+          const photo = await smaller(file);
+          const box = new DataTransfer();
+          box.items.add(photo);
+          input.files = box.files;
+          setShown(URL.createObjectURL(photo));
+          setReading(false);
+        }}
+      />
+      {shown ? (
+        <span className="inline-flex flex-none items-center gap-2">
+          {/* A picture from this computer, which the image service can't reach. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={shown} alt="The photo you chose" className={`${compact ? "size-[50px]" : "h-24 w-20"} rounded-lg object-cover`} />
+          <Button kind="ghost" className="!px-2" onClick={() => { if (pick.current) pick.current.value = ""; setShown(null); }}>Remove</Button>
+        </span>
+      ) : compact ? (
+        <button type="button" aria-label={label} disabled={reading} onClick={() => pick.current?.click()} className="grid size-[50px] flex-none place-items-center rounded-[10px] border border-edge hover:border-ink"><Icon name="plus" /></button>
+      ) : (
+        <button type="button" disabled={reading} onClick={() => pick.current?.click()} className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-xl border border-dashed border-dash font-semibold hover:border-ink"><Icon name="plus" size={18} />{reading ? "One moment…" : label}</button>
+      )}
+    </>
   );
 }

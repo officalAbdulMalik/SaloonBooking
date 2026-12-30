@@ -10,9 +10,11 @@ import '../theme.dart';
 import '../widgets/icons.dart';
 import '../widgets/ribbon.dart';
 import '../widgets/ui.dart';
+import 'alerts.dart';
 import 'book.dart';
 import 'chat.dart';
 import 'work_hours.dart';
+import 'work_manage.dart';
 
 /// The chair an owner is looking at, kept the same across the four tabs. A stylist only ever has their own.
 final chairPicked = ValueNotifier<String?>(null);
@@ -85,13 +87,14 @@ class _DayScreenState extends State<DayScreen> {
       make: _Day.from,
       builder: (context, d, again) {
         final c = d.chair;
-        if (c == null) return Body(top: 20, [Text(d.salon, style: heading(32)), Text(d.owner ? 'Add someone to your team on the website, and their day shows up here.' : 'Ask the salon owner to link you to a chair.', style: muted(16)), Btn('Back to booking for myself', () => App.read(context).goTo(work: false), kind: Tone.line)]);
+        if (c == null) return Body(top: 20, [Text(d.salon, style: heading(32)), Text(d.owner ? 'Add your services and the people who do them, and their day shows up here.' : 'Ask the salon owner to link you to a chair.', style: muted(16)), if (d.owner) Btn('Set up your salon', () { push(context, const ManageScreen()); }), Btn('Back to booking for myself', () => App.read(context).goTo(work: false), kind: Tone.line)]);
         final mine = !d.owner;
         return Body(onRefresh: again, top: 20, gap: 16, [
           Row(children: [
             Avatar(c.name, c.photo),
             const SizedBox(width: 12),
             Expanded(child: Semantics(header: true, child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text('${mine ? 'Your' : '${first(c.name)}’s'} ${weekdayName(d.date)}', style: heading(26))))),
+            RoundButton('bell', 'Notifications', () => push(context, const WorkAlertsScreen())),
             if (d.owner) RoundButton('chat', 'Messages', () => push(context, const ChatsScreen(side: 'salon'))),
             RoundButton('plus', 'Book someone in', () => push(context, NewVisitScreen(date: d.date, chair: c.id))),
           ]),

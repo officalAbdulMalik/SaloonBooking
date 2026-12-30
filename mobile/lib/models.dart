@@ -40,9 +40,11 @@ class Place {
 }
 
 class Deposit {
-  Deposit.from(Json j) : status = j['status'], cents = j['cents'], url = j['url'];
+  Deposit.from(Json j) : status = j['status'], cents = j['cents'], url = j['url'], held = j['held'], back = j['back'], keep = j['keep'];
   final String status, url;
-  final int cents;
+
+  /// Paid, still with the salon, and gone back to the card. [keep] is the most a late cancellation can cost.
+  final int cents, held, back, keep;
 }
 
 class Visit {
@@ -50,20 +52,23 @@ class Visit {
     : ref = j['ref'], status = j['status'], title = j['title'], note = j['note'], date = j['date'],
       start = j['start'], end = (j['end'] as num).toInt(), startsAt = DateTime.parse(j['startsAt']), endsAt = DateTime.parse(j['endsAt']),
       totalCents = j['totalCents'], depositCents = j['depositCents'], deposit = j['deposit'] == null ? null : Deposit.from(j['deposit']), heldUntil = j['heldUntil'],
-      upcoming = j['upcoming'], canChange = j['canChange'], reviewed = j['reviewed'],
+      upcoming = j['upcoming'], canChange = j['canChange'], reviewed = j['reviewed'], tipCents = j['tipCents'], canTip = j['canTip'],
       lines = listOf(j['lines'], Line.from), serviceIds = List<String>.from(j['serviceIds']),
       salon = Place.from(j['salon']), stylist = Face.from(j['stylist']);
   final String ref, status, title, note, date;
-  final int start, end, totalCents, depositCents;
+  final int start, end, totalCents, depositCents, tipCents;
   final int? heldUntil;
   final DateTime startsAt, endsAt;
   final Deposit? deposit;
-  final bool upcoming, canChange, reviewed;
+  final bool upcoming, canChange, reviewed, canTip;
   final List<Line> lines;
   final List<String> serviceIds;
   final Place salon;
   final Face stylist;
-  int get paidCents => deposit?.status == 'paid' ? deposit!.cents : 0;
+  int get paidCents => deposit?.held ?? 0;
+
+  /// The whole price was, or will be, paid online.
+  bool get inFull => depositCents >= totalCents && depositCents > 0;
 }
 
 /// A salon in search results, with every start that would work that day.

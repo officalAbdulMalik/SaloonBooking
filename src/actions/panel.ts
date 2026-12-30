@@ -6,8 +6,8 @@ import { and, count, eq, gt, inArray, isNull, lt, max } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { bookings, chairTime, clients, memberships, reviews, salons, services, stylistHours, stylistInvites, stylists, stylistServices, type BookingStatus, type Salon } from "@/db/schema";
-import { requireSalon, requireStaff } from "@/lib/auth";
-import { BookingError, cancelBooking, createBooking, moveBooking, offerGaps, offerTo } from "@/lib/booking";
+import { appToken, requireSalon, requireStaff } from "@/lib/auth";
+import { BookingError, cancelBooking, createBooking, keepDeposit, moveBooking, offerGaps, offerTo } from "@/lib/booking";
 import { ChatError, openChat, say } from "@/lib/chat";
 import { paymentsOn, siteUrl } from "@/lib/env";
 import { kick } from "@/lib/jobs";
@@ -64,6 +64,7 @@ export async function setVisit(_: State, form: FormData): Promise<State> {
   await db.transaction(async (tx) => {
     const done = await tx.update(bookings).set({ status: to as BookingStatus }).where(and(eq(bookings.id, booking.id), eq(bookings.status, booking.status))).returning();
     if (done.length && to === "confirmed") await tell(tx, "confirmed", booking.id, salon, "salon");
+    if (done.length && to === "no_show") await keepDeposit(tx, booking.id);
   });
   if (to === "no_show") {
     await db.delete(chairTime).where(eq(chairTime.bookingId, booking.id));
@@ -305,12 +306,14 @@ export async function chatWith(form: FormData) {
 
 export async function reply(_: State, form: FormData): Promise<State> {
   const { salon } = await requireSalon();
-  const m = z.object({ id: z.uuid(), body: text(2000).min(1) }).safeParse(read(form));
-  if (!m.success) return { error: "Write something first." };
+  const m = z.object({ id: z.uuid(), body: text(2000) }).safeParse(read(form));
+  const file = form.get("photo");
+  const picture = file instanceof File && file.size > 0;
+  if (!m.success || (!m.data.body && !picture)) return { error: "Write something first." };
   try {
-    await say(await getDb(), m.data.id, { salonId: salon.id }, m.data.body);
+    await say(await getDb(), m.data.id, { salonId: salon.id }, m.data.body, picture ? await shrink(file, 1200) : null);
   } catch (e) {
-    if (e instanceof ChatError) return { error: e.message };
+    if (e instanceof ChatError || e instanceof PhotoError) return { error: e.message };
     throw e;
   }
   fresh();
@@ -402,7 +405,7 @@ export async function connectStripe(_: State, form: FormData): Promise<State> {
       account = (await createAccount({ salonId: salon.id, name: salon.name, email: user.email, country: country.data })).id;
       await (await getDb()).update(salons).set({ stripeAccount: account }).where(eq(salons.id, salon.id));
     }
-    const back = `${siteUrl()}/panel/settings?stripe=back#deposits`;
+    const back = siteUrl() + ((await appToken()) ? "/app-paid?stripe=1" : "/panel/settings?stripe=back#deposits");
     url = (await accountLink(account, back, back)).url;
   } catch (e) {
     console.error((e as Error).message);

@@ -37,6 +37,7 @@ export function BookBoard({ salon, menu, chairs, days, last, me, initial, viaLin
     const who = chairs.find((c) => (!initial.stylist || c.id === initial.stylist) && initial.services.every((s) => c.serviceIds.includes(s)) && startsOn(day, c.id, parts, salon.openDeveloping).includes(initial.start!));
     return who ? { who: who.id, start: initial.start } : null;
   });
+  const [all, setAll] = useState(false);
   const [confirming, setConfirming] = useState(initial.confirm);
 
   const chosen = picked.map((id) => menu.find((s) => s.id === id)!);
@@ -44,6 +45,7 @@ export function BookBoard({ salon, menu, chairs, days, last, me, initial, viaLin
   const minutes = totalMin(parts);
   const total = chosen.reduce((n, s) => n + s.priceCents, 0);
   const deposit = depositFor(salon, minutes, total);
+  const choice = deposit > 0 && deposit < total;
   const day = days.find((d) => d.date === date);
   const rows = chairs
     .filter((c) => picked.length > 0 && picked.every((s) => c.serviceIds.includes(s)))
@@ -91,8 +93,19 @@ export function BookBoard({ salon, menu, chairs, days, last, me, initial, viaLin
               <p className="text-muted">{salon.name}, {salon.address}</p>
             </div>
             {lines}
-            <p className="rounded-lg bg-pale px-4 py-3 text-[15px] text-deep">{deposit ? <><strong>{money(deposit)} deposit now,</strong> then {money(total - deposit)} at the salon. You get it back if you cancel at least {salon.cancelHours} hours before.</> : <><strong>Pay at the salon.</strong> Nothing is taken now.</>}</p>
-            <Submit className="min-h-[50px] w-full" busy="Booking…">{deposit ? `Pay ${money(deposit)} and book` : "Book it"}</Submit>
+            {choice && (
+              <fieldset className="flex flex-col gap-2">
+                <legend className="sr-only">How much to pay now</legend>
+                {([[false, `Pay a ${money(deposit)} deposit now`, `${money(total - deposit)} at the salon`], [true, `Pay ${money(total)} now`, "Nothing to do on the day"]] as const).map(([v, t, s]) => (
+                  <label key={t} className="flex min-h-[60px] items-center gap-3.5 rounded-xl border border-line px-4 py-2.5 has-[:checked]:border-open has-[:checked]:bg-pale">
+                    <input type="radio" name="pay" value={v ? "all" : "deposit"} checked={all === v} onChange={() => setAll(v)} />
+                    <span><strong className="block font-semibold">{t}</strong><span className="text-sm text-muted">{s}</span></span>
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            <p className="rounded-lg bg-pale px-4 py-3 text-[15px] text-deep">{deposit && all && choice ? <><strong>Everything paid now.</strong> You get it back if you cancel at least {salon.cancelHours} hours before. After that the salon keeps {money(deposit)} and the rest comes back.</> : deposit ? <><strong>{money(deposit)} deposit now,</strong> then {money(total - deposit)} at the salon. You get it back if you cancel at least {salon.cancelHours} hours before.</> : <><strong>Pay at the salon.</strong> Nothing is taken now.</>}</p>
+            <Submit className="min-h-[50px] w-full" busy="Booking…">{deposit ? `Pay ${money(all ? total : deposit)} and book` : "Book it"}</Submit>
             <p className="text-sm text-muted">By booking you agree to our <a href="/terms" target="_blank" className="underline underline-offset-2">terms</a> and <a href="/privacy" target="_blank" className="underline underline-offset-2">privacy policy</a>.</p>
             <p className="text-[15px] text-muted">Free to move or cancel until {salon.cancelHours} hours before.{salon.autoConfirm ? "" : " The salon confirms each booking, usually the same day."}</p>
           </aside>

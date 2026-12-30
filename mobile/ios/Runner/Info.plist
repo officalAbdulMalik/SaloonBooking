@@ -25,7 +25,7 @@
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>To let you choose a photo for your profile.</string>
+	<string>To add your photos to your profile, reviews, messages and salon page.</string>
 	<key>NSCalendarsUsageDescription</key>
 	<string>To put your visit in your calendar.</string>
 	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>

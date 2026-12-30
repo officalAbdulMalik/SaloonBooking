@@ -8,7 +8,7 @@ import { Avatar, Empty, LinkButton, Section, Table } from "@/components/ui";
 import { getDb } from "@/db";
 import { chairTime } from "@/db/schema";
 import { requireSalon } from "@/lib/auth";
-import { finished, monday, nowIn } from "@/lib/panel";
+import { finished, monday, nowIn, tipsSince } from "@/lib/panel";
 import { loadChairs } from "@/lib/schedule";
 import { addDays, clock, dayMonthLong, money, shortDay, toLocal, weekday } from "@/lib/time";
 
@@ -19,10 +19,10 @@ export default async function Team() {
   const db = await getDb();
   const today = nowIn(salon).date;
   const start = `${today.slice(0, 7)}-01`;
-  const [chairs, done] = await Promise.all([loadChairs(db, [salon.id]), finished(salon, start)]);
+  const [chairs, done, tips] = await Promise.all([loadChairs(db, [salon.id]), finished(salon, start), tipsSince(salon, start)]);
   const off = chairs.length ? await db.select().from(chairTime).where(and(inArray(chairTime.stylistId, chairs.map((c) => c.id)), isNull(chairTime.bookingId), isNull(chairTime.waitlistId), gt(chairTime.endsAt, new Date()))).orderBy(asc(chairTime.startsAt)) : [];
   const dates = Array.from({ length: 7 }, (_, i) => addDays(monday(today), i));
-  const pay = chairs.map((c) => { const mine = done.filter((d) => d.booking.stylistId === c.id); const total = mine.reduce((n, d) => n + d.booking.totalCents, 0); return { ...c, n: mine.length, total, due: Math.round((total * c.commissionPct) / 100) }; });
+  const pay = chairs.map((c) => { const mine = done.filter((d) => d.booking.stylistId === c.id); const total = mine.reduce((n, d) => n + d.booking.totalCents, 0); return { ...c, n: mine.length, total, tips: tips.get(c.id) ?? 0, due: Math.round((total * c.commissionPct) / 100) }; });
   const when = (b: (typeof off)[number]) => {
     const a = toLocal(b.startsAt, salon.timezone);
     const z = toLocal(b.endsAt, salon.timezone);
@@ -57,9 +57,10 @@ export default async function Team() {
             { head: "Visits", right: true, cell: (c) => c.n },
             { head: "Services", right: true, cell: (c) => money(c.total) },
             { head: "Share", right: true, cell: (c) => `${c.commissionPct}%` },
-            { head: "To pay out", right: true, cell: (c) => <strong className="font-semibold">{money(c.due)}</strong> },
+            { head: "Card tips", right: true, cell: (c) => money(c.tips) },
+            { head: "To pay out", right: true, cell: (c) => <strong className="font-semibold">{money(c.due + c.tips)}</strong> },
           ]} />}
-          <p className="text-sm text-muted">Finished visits since {dayMonthLong(start)}. Tips aren’t counted.</p>
+          <p className="text-sm text-muted">Finished visits since {dayMonthLong(start)}. Tips paid by card in the app or on the website are added to what you pay out. Cash tips aren’t counted.</p>
         </Section>
         <Section title="Time off and blocks" right={<LinkButton kind="line" href="/panel/block?back=team">Add time off</LinkButton>}>
           {off.length ? <ul>{off.slice(0, 12).map((b) => <li key={b.id} className="flex items-center gap-3 border-t border-line py-3"><div className="flex-1"><strong className="font-semibold">{chairs.find((c) => c.id === b.stylistId)?.name}</strong><p className="text-[15px] text-muted">{when(b)}, {b.reason}</p></div><form action={unblock}><input type="hidden" name="id" value={b.id} /><Submit kind="ghost" confirm="Remove this and open the time again?">Remove</Submit></form></li>)}</ul> : <Empty title="Nothing planned" />}

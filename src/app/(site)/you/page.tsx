@@ -77,6 +77,7 @@ export default async function You() {
           </ActionForm>
         </Section>
       </div>
+      <p className="text-[15px] text-muted">Leaving? <Link href="/delete-account" className="font-semibold text-deep underline underline-offset-4">Delete your account</Link></p>
     </main>
   );
 }

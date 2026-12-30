@@ -44,7 +44,7 @@ export async function tell(db: Db | Tx, event: Event, bookingId: string, salon: 
   const visit = `${b.title} with ${stylist}\n${time}\n${salon.name}, ${salon.address}\nReference ${b.ref}`;
   if (user) {
     const [subject, first] = customerWords(event, b, salon, time, by);
-    const cash = extra.refund ? `\n\nYour ${money(extra.refund)} deposit is on its way back to your card. Banks usually take a few days.` : extra.kept ? `\n\nBecause this was after the salon’s cut-off, they keep the ${money(extra.kept)} deposit.` : "";
+    const cash = (extra.kept ? `\n\nBecause this was after the salon’s cut-off, they keep the ${money(extra.kept)} deposit.` : "") + (extra.refund ? `\n\nYour ${money(extra.refund)}${extra.kept ? "" : " payment"} is on its way back to your card. Banks usually take a few days.` : "");
     await enqueue(db, {
       key: `${stamp}:customer`, to: user.email, subject, body: `${first}\n\n${visit}${cash}${event === "cancelled" ? "" : `\n\nYou can move or cancel for free until ${salon.cancelHours} hours before.`}`,
       path: event === "cancelled" ? `/salons/${salon.slug}/book` : `/bookings/${b.ref}`, label: event === "cancelled" ? "Find another time" : "See your booking",

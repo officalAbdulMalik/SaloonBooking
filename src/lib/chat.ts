@@ -3,6 +3,7 @@ import { and, asc, count, desc, eq, gt, sql } from "drizzle-orm";
 import type { Db } from "@/db";
 import { chatMessages, clients, conversations, salons, users, type Side } from "@/db/schema";
 import { enqueue, ownersOf } from "./notices";
+import { keepPhoto } from "./photos";
 
 export class ChatError extends Error {}
 
@@ -34,7 +35,7 @@ export async function readChat(db: Db, id: string, as: { userId: string } | { sa
   return { ...row, side, messages };
 }
 
-export async function say(db: Db, id: string, as: { userId: string } | { salonId: string }, body: string) {
+export async function say(db: Db, id: string, as: { userId: string } | { salonId: string }, body: string, picture: Uint8Array | null = null) {
   const side: Side = "userId" in as ? "customer" : "salon";
   const [row] = await db
     .select({ chat: conversations, salon: salons, user: users })
@@ -47,13 +48,13 @@ export async function say(db: Db, id: string, as: { userId: string } | { salonId
   const [{ n }] = await db.select({ n: count() }).from(chatMessages).where(and(eq(chatMessages.conversationId, id), eq(chatMessages.side, side), gt(chatMessages.createdAt, new Date(Date.now() - 10 * 60000))));
   if (n >= 20) throw new ChatError("That’s a lot of messages at once. Wait a few minutes, then carry on.");
   await db.transaction(async (tx) => {
-    await tx.insert(chatMessages).values({ conversationId: id, side, body });
+    await tx.insert(chatMessages).values({ conversationId: id, side, body, photo: picture && (await keepPhoto(tx, as, picture)) });
     await tx.update(conversations).set({ lastAt: new Date() }).where(eq(conversations.id, id));
     // One email per batch of unread messages: the key only changes once the other side has read what is there.
     const seen = side === "customer" ? row.chat.salonSeenAt : row.chat.customerSeenAt;
     const from = side === "customer" ? row.user.name || "A customer" : row.salon.name;
     for (const to of side === "customer" ? await ownersOf(tx, row.salon.id) : [row.user.email])
-      await enqueue(tx, { key: `chat:${id}:${side}:${seen.getTime()}:${to}`, to, subject: `New message from ${from}`, body: `${from} wrote:\n\n${body}`, path: side === "customer" ? `/panel/messages?id=${id}` : `/messages/${id}`, label: "Read and reply" });
+      await enqueue(tx, { key: `chat:${id}:${side}:${seen.getTime()}:${to}`, to, subject: `New message from ${from}`, body: body ? `${from} wrote:\n\n${body}${picture ? "\n\nThey sent a photo too." : ""}` : `${from} sent you a photo.\n\nOpen the conversation to see it.`, path: side === "customer" ? `/panel/messages?id=${id}` : `/messages/${id}`, label: "Read and reply" });
   });
 }
 
@@ -66,7 +67,7 @@ export async function chats(db: Db, as: { userId: string } | { salonId: string }
       lastAt: conversations.lastAt,
       salon: { name: salons.name, photo: salons.photo, timezone: salons.timezone },
       person: { name: sql<string>`coalesce(nullif(${users.name}, ''), ${clients.name}, 'A customer')`, photo: users.photo },
-      last: sql<string | null>`(SELECT m.body FROM chat_messages m WHERE m.conversation_id = ${conversations.id} ORDER BY m.created_at DESC LIMIT 1)`,
+      last: sql<string | null>`(SELECT coalesce(nullif(m.body, ''), 'Sent a photo') FROM chat_messages m WHERE m.conversation_id = ${conversations.id} ORDER BY m.created_at DESC LIMIT 1)`,
       unread: sql<number>`(SELECT count(*)::int FROM chat_messages m WHERE m.conversation_id = ${conversations.id} AND m.side <> ${side} AND m.created_at > ${seen})`,
     })
     .from(conversations)

@@ -8,6 +8,7 @@ import '../widgets/ribbon.dart';
 import '../widgets/ui.dart';
 import 'account.dart';
 import 'work.dart';
+import 'work_manage.dart';
 
 String hhmm(int m) => '${(m ~/ 60).toString().padLeft(2, '0')}:${(m % 60).toString().padLeft(2, '0')}';
 
@@ -15,7 +16,7 @@ typedef Off = ({String id, String reason, String from, String to, bool whole, in
 
 class _Hours {
   _Hours.from(Json j)
-    : chairs = listOf(j['chairs'], Face.from), chair = j['chair'] == null ? null : Face.from(j['chair']), services = List<String>.from(j['chair']?['serviceIds'] ?? const []), share = j['chair']?['share'] ?? 0, owner = j['owner'], today = j['today'], visits = j['visits'] ?? 0, sold = j['soldCents'] ?? 0, pay = j['payCents'] ?? 0,
+    : chairs = listOf(j['chairs'], Face.from), chair = j['chair'] == null ? null : Face.from(j['chair']), services = List<String>.from(j['chair']?['serviceIds'] ?? const []), share = j['chair']?['share'] ?? 0, owner = j['owner'], today = j['today'], visits = j['visits'] ?? 0, sold = j['soldCents'] ?? 0, pay = j['payCents'] ?? 0, tips = j['tipCents'] ?? 0,
       week = listOf(j['week'], (w) => (date: w['date'] as String, weekday: w['weekday'] as int, hours: Span.maybe(w['hours']))),
       off = listOf<Off>(j['off'], (o) => (id: o['id'], reason: o['reason'] ?? '', from: o['from'], to: o['to'], whole: o['whole'], start: o['start'], end: o['end']));
   final List<Face> chairs;
@@ -23,7 +24,7 @@ class _Hours {
   final List<String> services;
   final bool owner;
   final String today;
-  final int share, visits, sold, pay;
+  final int share, visits, sold, pay, tips;
   final List<({String date, int weekday, Span? hours})> week;
   final List<Off> off;
 }
@@ -51,9 +52,9 @@ class HoursScreen extends StatelessWidget {
           if (c != null) ...[
             InkBox(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('${d.owner ? '${first(c.name)} in ' : ''}${monthName(d.today)} so far', style: plain(15, C.onInk)),
-              Text(money(d.owner ? d.sold : d.pay), style: heading(42, color: Colors.white)),
+              Text(money(d.owner ? d.sold : d.pay + d.tips), style: heading(42, color: Colors.white)),
               const SizedBox(height: 6),
-              Text(d.owner ? '${plural(d.visits, 'visit')} finished, ${money(d.pay)} is their ${d.share}% share' : '${plural(d.visits, 'visit')}, your ${d.share}% of ${money(d.sold)}', style: plain(15, C.onInk)),
+              Text(d.owner ? '${plural(d.visits, 'visit')} finished, ${money(d.pay)} is their ${d.share}% share${d.tips > 0 ? ', plus ${money(d.tips)} in tips' : ''}' : '${plural(d.visits, 'visit')}, your ${d.share}% of ${money(d.sold)}${d.tips > 0 ? ' and ${money(d.tips)} in tips' : ''}', style: plain(15, C.onInk)),
             ])),
             Head('This week', link: d.owner ? 'Edit' : null, onTap: () => push(context, EditHoursScreen(chair: c, share: d.share, services: d.services, hours: {for (final w in d.week) w.weekday: w.hours}))),
             CardBox(pad: 0, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Column(children: [
@@ -80,7 +81,7 @@ class HoursScreen extends StatelessWidget {
           ],
           Column(children: [
             LinkRow('search', 'Book for yourself', 'Switch to the customer side', () => s.goTo(work: false)),
-            if (d.owner) LinkRow('gear', 'Menu, photos and online booking', 'On the website, under your salon', () => say(context, 'Open ${s.server.replaceFirst(RegExp('^https?://'), '')}/panel on a computer to change these.')),
+            if (d.owner) LinkRow('gear', 'Run your salon', 'Menu, team, page and online booking', () => push(context, const ManageScreen())),
             LinkRow('out', 'Sign out', s.me?.email ?? '', () => leave(context)),
           ]),
         ]);
@@ -95,8 +96,8 @@ Future<int?> _pickTime(BuildContext context, int from) async {
 }
 
 /// A tappable time or day that looks like a field.
-class _Pick extends StatelessWidget {
-  const _Pick(this.label, this.value, this.onTap);
+class PickBox extends StatelessWidget {
+  const PickBox(this.label, this.value, this.onTap, {super.key});
   final String label, value;
   final VoidCallback onTap;
   @override
@@ -143,16 +144,41 @@ class _BlockScreenState extends State<BlockScreen> {
     children: [
       Text('For ${widget.chair.name}. Customers won’t see this time as open.', style: muted(16)),
       Row(spacing: 8, children: [Pill('Whole days', on: _whole, onTap: () => setState(() => _whole = true)), Pill('Part of a day', on: !_whole, onTap: () => setState(() { _whole = false; _to = _from; }))]),
-      if (_whole) Row(spacing: 12, children: [Expanded(child: _Pick('First day', shortDay(_from) + dayMonth(_from).replaceFirst(RegExp(r'^\d+'), ''), () => _day(true))), Expanded(child: _Pick('Last day', shortDay(_to) + dayMonth(_to).replaceFirst(RegExp(r'^\d+'), ''), () => _day(false)))]) else ...[
-        _Pick('Day', longDay(_from), () => _day(true)),
+      if (_whole) Row(spacing: 12, children: [Expanded(child: PickBox('First day', shortDay(_from) + dayMonth(_from).replaceFirst(RegExp(r'^\d+'), ''), () => _day(true))), Expanded(child: PickBox('Last day', shortDay(_to) + dayMonth(_to).replaceFirst(RegExp(r'^\d+'), ''), () => _day(false)))]) else ...[
+        PickBox('Day', longDay(_from), () => _day(true)),
         Row(spacing: 12, children: [
-          Expanded(child: _Pick('From', clock(_a), () async { final t = await _pickTime(context, _a); if (t != null) setState(() => _a = t); })),
-          Expanded(child: _Pick('To', clock(_b), () async { final t = await _pickTime(context, _b); if (t != null) setState(() => _b = t); })),
+          Expanded(child: PickBox('From', clock(_a), () async { final t = await _pickTime(context, _a); if (t != null) setState(() => _a = t); })),
+          Expanded(child: PickBox('To', clock(_b), () async { final t = await _pickTime(context, _b); if (t != null) setState(() => _b = t); })),
         ]),
       ],
       Field('Reason, if you like', _why, hint: 'Lunch, training, holiday', help: 'Only your team sees this'),
     ],
   );
+}
+
+/// The seven switches and times that make up somebody's usual week. Changes [hours] in place.
+class WeekEditor extends StatelessWidget {
+  const WeekEditor(this.hours, this.onChanged, {super.key});
+  final Map<int, Span?> hours;
+  final VoidCallback onChanged;
+  static const _names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+  /// The week the way the server reads it from a form.
+  static Map<String, Object?> form(Map<int, Span?> hours) => {for (var w = 0; w < 7; w++) if (hours[w] case final h?) ...{'on$w': true, 'from$w': hhmm(h.start), 'to$w': hhmm(h.end)}};
+
+  void _set(int w, Span? h) { hours[w] = h; onChanged(); }
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [
+    for (final w in const [1, 2, 3, 4, 5, 6, 0])
+      CardBox(pad: 14, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Toggle(_names[w], hours[w] == null ? 'Off' : '${clock(hours[w]!.start)} to ${clock(hours[w]!.end)}', hours[w] != null, (on) => _set(w, on ? const Span(540, 1080) : null)),
+        if (hours[w] case final h?) Row(spacing: 12, children: [
+          Expanded(child: PickBox('From', clock(h.start), () async { final t = await _pickTime(context, h.start); if (t != null) _set(w, Span(t, h.end)); })),
+          Expanded(child: PickBox('To', clock(h.end), () async { final t = await _pickTime(context, h.end); if (t != null) _set(w, Span(h.start, t)); })),
+        ]),
+      ])),
+  ]);
 }
 
 class EditHoursScreen extends StatefulWidget {
@@ -166,7 +192,6 @@ class EditHoursScreen extends StatefulWidget {
 }
 
 class _EditHoursScreenState extends State<EditHoursScreen> {
-  static const _names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   late final _h = {...widget.hours};
   @override
   Widget build(BuildContext context) => Sheet(
@@ -174,23 +199,13 @@ class _EditHoursScreenState extends State<EditHoursScreen> {
     title: '${first(widget.chair.name)}’s week',
     foot: Foot([Btn.big('Save hours', () async {
       final nav = Navigator.of(context), bar = ScaffoldMessenger.of(context);
-      await App.read(context).act('staff-hours', {
-        'id': widget.chair.id, 'name': widget.chair.name, 'title': widget.chair.title, 'share': widget.share, 'does': widget.services,
-        for (var w = 0; w < 7; w++) if (_h[w] case final h?) ...{'on$w': true, 'from$w': hhmm(h.start), 'to$w': hhmm(h.end)},
-      });
+      await App.read(context).act('staff-hours', {'id': widget.chair.id, 'name': widget.chair.name, 'title': widget.chair.title, 'share': widget.share, 'does': widget.services, ...WeekEditor.form(_h)});
       nav.pop();
       tell(bar, 'Saved.');
     })]),
     children: [
       Text('This is every week from now on. Visits already booked stay where they are.', style: muted(16)),
-      for (final w in const [1, 2, 3, 4, 5, 6, 0])
-        CardBox(pad: 14, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Toggle(_names[w], _h[w] == null ? 'Off' : '${clock(_h[w]!.start)} to ${clock(_h[w]!.end)}', _h[w] != null, (on) => setState(() => _h[w] = on ? const Span(540, 1080) : null)),
-          if (_h[w] case final h?) Row(spacing: 12, children: [
-            Expanded(child: _Pick('From', clock(h.start), () async { final t = await _pickTime(context, h.start); if (t != null) setState(() => _h[w] = Span(t, h.end)); })),
-            Expanded(child: _Pick('To', clock(h.end), () async { final t = await _pickTime(context, h.end); if (t != null) setState(() => _h[w] = Span(h.start, t)); })),
-          ]),
-        ])),
+      WeekEditor(_h, () => setState(() {})),
     ],
   );
 }

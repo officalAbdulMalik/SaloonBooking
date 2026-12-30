@@ -172,6 +172,30 @@ test("an address must be confirmed, and a password can be reset", async ({ page 
   await expect(page).toHaveURL(/sign-in/);
 });
 
+test("a person deletes their account, and only with their own sign-in", async ({ page, request }) => {
+  const email = fresh("gone").toLowerCase();
+  await page.goto("/sign-in?next=/you");
+  await signIn(page, email);
+  await page.waitForURL("**/you");
+  // Being signed in isn't enough, and neither is somebody else's sign-in.
+  const lookup = async (who: string) => (await (await request.post("http://127.0.0.1:3213/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo", { data: { email: who, password: "correct horse 1", returnSecureToken: true } })).json()).idToken as string | undefined;
+  const { token } = await (await request.post("/api/mobile/session", { data: { idToken: await lookup(email) } })).json();
+  const { token: maya } = await (await request.post("/api/mobile/session", { data: { demo: "maya@example.com" } })).json();
+  const ask = async (session: string, proof: string) => (await request.post("/api/mobile/act/delete-account", { headers: { Authorization: `Bearer ${session}` }, multipart: { token: proof } })).json();
+  expect((await ask(token, "")).error).toBeTruthy();
+  expect((await ask(maya, (await lookup(email))!)).error).toContain("different account");
+
+  await page.getByRole("link", { name: "Delete your account" }).click();
+  await page.getByLabel("Your password").fill("wrong password");
+  await page.getByRole("button", { name: "Delete it for good" }).click();
+  await expect(page.getByText(/password don’t match/)).toBeVisible();
+  await page.getByLabel("Your password").fill("correct horse 1");
+  await page.getByRole("button", { name: "Delete it for good" }).click();
+  await expect(page.getByRole("heading", { name: "Your account is deleted" })).toBeVisible();
+  expect(await lookup(email)).toBeUndefined();
+  expect((await request.get("/api/mobile/me", { headers: { Authorization: `Bearer ${token}` } })).status()).toBe(401);
+});
+
 test("Google sign-in opens a window and comes back signed in", async ({ page }) => {
   // Firebase loads part of its pop-up from Google, so this one needs the internet.
   const reached = await fetch("https://apis.google.com/js/api.js", { signal: AbortSignal.timeout(5000) }).then((r) => r.ok, () => false);

@@ -14,7 +14,7 @@ class _Salon {
   _Salon.from(Json j)
     : place = Place.from(j['salon']), gallery = List<String>.from(j['salon']['gallery']), rating = (j['rating']?['score'] as num?)?.toDouble(), count = j['rating']?['count'] ?? 0, saved = j['saved'],
       chairs = listOf(j['chairs'], Face.from), menu = listOf(j['menu'], MenuItem.from), week = listOf(j['week'], OpenDay.from), hours = [for (final h in j['hours'] as List) Span.maybe(h)], weekday = j['weekday'], now = j['now'],
-      reviews = listOf(j['reviews'], (r) => (name: r['name'] as String, title: r['title'] as String, body: r['body'] as String, rating: r['rating'] as int, at: r['at'] as String));
+      reviews = listOf(j['reviews'], (r) => (name: r['name'] as String, title: r['title'] as String, body: r['body'] as String, photo: r['photo'] as String?, rating: r['rating'] as int, at: r['at'] as String));
   final Place place;
   final List<String> gallery;
   final double? rating;
@@ -24,7 +24,7 @@ class _Salon {
   final List<MenuItem> menu;
   final List<OpenDay> week;
   final List<Span?> hours;
-  final List<({String name, String title, String body, int rating, String at})> reviews;
+  final List<({String name, String title, String body, String? photo, int rating, String at})> reviews;
 
   String get openNow {
     final h = hours[weekday];
@@ -123,7 +123,7 @@ class SalonScreen extends StatelessWidget {
           if (d.gallery.isNotEmpty) ...[const Head('Their work'), Strip(gap: 12, [for (final (i, g) in d.gallery.indexed) ClipRRect(borderRadius: BorderRadius.circular(12), child: SizedBox(width: 200, height: 160, child: Pic(g, label: 'Work from ${p.name}, photo ${i + 1}')))])],
           if (d.reviews.isNotEmpty) ...[
             const Head('Reviews'),
-            for (final r in d.reviews) MergeSemantics(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('${r.name}, ${lower(r.title)}', style: strong()), const SizedBox(height: 4), Text(r.body, style: plain()), const SizedBox(height: 4), Text('${r.rating} out of 5, ${dayMonthLong(r.at)}', style: muted(14))])),
+            for (final r in d.reviews) MergeSemantics(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('${r.name}, ${lower(r.title)}', style: strong()), if (r.body.isNotEmpty) ...[const SizedBox(height: 4), Text(r.body, style: plain())], if (r.photo != null) Padding(padding: const EdgeInsets.only(top: 8), child: ClipRRect(borderRadius: BorderRadius.circular(12), child: SizedBox(width: 130, height: 160, child: Pic(r.photo, label: 'Photo from ${r.name}')))), const SizedBox(height: 4), Text('${r.rating} out of 5, ${dayMonthLong(r.at)}', style: muted(14))])),
           ],
           const Head('Hours'),
           CardBox(child: Column(children: [for (final w in const [1, 2, 3, 4, 5, 6, 0]) Amount(_week[w], d.hours[w] == null ? 'Closed' : '${clock(d.hours[w]!.start)} to ${clock(d.hours[w]!.end)}', bold: w == d.weekday)])),

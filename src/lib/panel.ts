@@ -1,7 +1,7 @@
 import "server-only";
 import { and, asc, eq, gte, inArray, isNull, lt, notInArray, sql } from "drizzle-orm";
 import { getDb, type Db } from "@/db";
-import { bookings, chairTime, clients, stylists, waitlist, type Booking, type Client, type Salon } from "@/db/schema";
+import { bookings, chairTime, clients, stylists, tips, waitlist, type Booking, type Client, type Salon } from "@/db/schema";
 import { freeSpans, type Span } from "./availability";
 import { sweepHolds } from "./booking";
 import { dayKey, loadChairs, loadDays, type Chair } from "./schedule";
@@ -128,4 +128,16 @@ export async function finished(salon: Salon, from: string) {
     .innerJoin(stylists, eq(stylists.id, bookings.stylistId))
     .where(and(eq(bookings.salonId, salon.id), eq(bookings.status, "done"), gte(bookings.startsAt, toInstant(from, 0, salon.timezone))))
     .orderBy(asc(bookings.startsAt));
+}
+
+/** Tips paid by card since a day, by chair. */
+export async function tipsSince(salon: Salon, from: string): Promise<Map<string, number>> {
+  const db = await getDb();
+  const rows = await db
+    .select({ id: tips.stylistId, cents: sql<number>`sum(${tips.cents})::int` })
+    .from(tips)
+    .innerJoin(stylists, eq(stylists.id, tips.stylistId))
+    .where(and(eq(stylists.salonId, salon.id), eq(tips.status, "paid"), gte(tips.updatedAt, toInstant(from, 0, salon.timezone))))
+    .groupBy(tips.stylistId);
+  return new Map(rows.map((r) => [r.id, r.cents]));
 }

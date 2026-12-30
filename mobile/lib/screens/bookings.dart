@@ -7,6 +7,7 @@ import '../api.dart';
 import '../format.dart';
 import '../models.dart';
 import '../theme.dart';
+import '../widgets/photo.dart';
 import '../widgets/ribbon.dart';
 import '../widgets/ui.dart';
 import 'alerts.dart';
@@ -107,7 +108,7 @@ class _Due extends StatelessWidget {
       Text('Pay ${money(v.deposit?.cents ?? v.depositCents)} to keep this time', style: strong(17, C.warnInk)),
       Text('${v.title} at ${v.salon.name}, ${longDay(v.date)} at ${clock(v.start)}.${v.heldUntil == null ? '' : ' Held until ${clock(v.heldUntil!)}.'}', style: plain(15, C.warnInk)),
       const SizedBox(height: 14),
-      Row(spacing: 8, children: [Expanded(child: Btn('Pay the deposit', () async { push(context, VisitScreen(v.ref)); await pay(context, v); }, wide: true)), Btn('Let it go', () async { await App.read(context).act('drop', {'ref': v.ref}); }, kind: Tone.ghost)]),
+      Row(spacing: 8, children: [Expanded(child: Btn(v.inFull ? 'Pay now' : 'Pay the deposit', () async { push(context, VisitScreen(v.ref)); await pay(context, v); }, wide: true)), Btn('Let it go', () async { await App.read(context).act('drop', {'ref': v.ref}); }, kind: Tone.ghost)]),
     ]),
   );
 }
@@ -155,7 +156,7 @@ class Booked extends StatelessWidget {
               const SizedBox(height: 18),
               Ribbon([Piece(v.start, v.end, Kind.mine, label: 'You')], hours: true, height: 44, range: rangeFor([Span(v.start, v.end)])),
               const SizedBox(height: 18),
-              Facts([('With', v.stylist.name), ('Where', v.salon.address), v.paidCents > 0 ? ('Paid', '${money(v.paidCents)}, then ${money(v.totalCents - v.paidCents)} there') : ('To pay', '${money(v.totalCents)} at the salon'), ('Reference', v.ref)]),
+              Facts([('With', v.stylist.name), ('Where', v.salon.address), v.paidCents > 0 ? ('Paid', v.inFull ? '${money(v.paidCents)}, nothing on the day' : '${money(v.paidCents)}, then ${money(v.totalCents - v.paidCents)} there') : ('To pay', '${money(v.totalCents)} at the salon'), ('Reference', v.ref)]),
               if (v.status == 'pending') const Note(text: 'The salon confirms each booking, usually the same day. We’ll email you, and it shows here.') else if (v.salon.about.isNotEmpty) Note(text: v.salon.about),
               const SizedBox(height: 18),
               Btn.big('Add to calendar', () => toCalendar(context, v), icon: 'cal'),
@@ -197,13 +198,13 @@ class VisitScreen extends StatelessWidget {
       return Sheet(
         bar: 'My bookings',
         gap: 16,
-        foot: unpaid ? Foot([Btn.big('Pay ${money(v.deposit?.cents ?? v.depositCents)} now', () => pay(context, v))]) : done && !v.reviewed ? Foot([Btn.big('Leave a review', () { push(context, ReviewScreen(v)); })]) : null,
+        foot: unpaid ? Foot([Btn.big('Pay ${money(v.deposit?.cents ?? v.depositCents)} now', () => pay(context, v))]) : done && !v.reviewed ? Foot([Btn.big('Leave a review', () { push(context, ReviewScreen(v)); })]) : v.canTip ? Foot([Btn.big('Tip ${first(v.stylist.name)}', () { push(context, TipScreen(v)); })]) : null,
         children: [
           Align(alignment: Alignment.centerLeft, child: Tag.status(v.status)),
           Semantics(header: true, child: Text('${weekdayName(v.date)}, ${clock(v.start)}', style: heading(34))),
           Text('${longDay(v.date)}, ${clock(v.start)} to ${clock(v.end)}', style: muted(16)),
-          if (unpaid) Note(color: C.warn, ink: C.warnInk, title: 'Not booked yet', text: 'Pay the deposit to keep this time.${v.heldUntil == null ? '' : ' It’s held for you until ${clock(v.heldUntil!)}.'}'),
-          if (v.status == 'cancelled' && v.deposit != null) Note(text: switch (v.deposit!.status) { 'refunded' => '${money(v.deposit!.cents)} is on its way back to your card.', 'refund_due' => 'Your ${money(v.deposit!.cents)} deposit is being sent back.', _ => 'The deposit wasn’t returned.' }),
+          if (unpaid) Note(color: C.warn, ink: C.warnInk, title: 'Not booked yet', text: '${v.inFull ? 'Pay' : 'Pay the deposit'} to keep this time.${v.heldUntil == null ? '' : ' It’s held for you until ${clock(v.heldUntil!)}.'}'),
+          if (v.deposit case final p? when !unpaid && (p.back > 0 || v.status == 'cancelled' && p.held > 0)) Note(text: _moneyWords(p)),
           Ribbon([Piece(v.start, v.end, unpaid ? Kind.wait : Kind.mine, label: 'You')], hours: true, height: 44, range: rangeFor([Span(v.start, v.end)])),
           CardBox(child: Row(children: [Avatar(v.stylist.name, v.stylist.photo, size: 48), const SizedBox(width: 12), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(v.stylist.name, style: strong()), Text(v.salon.name, style: muted(14)), Text(v.salon.address, style: muted(14))]))])),
           Wrap(spacing: 8, runSpacing: 8, children: [
@@ -217,7 +218,8 @@ class VisitScreen extends StatelessWidget {
           CardBox(child: Column(children: [
             for (final l in v.lines) Amount(l.name, money(l.cents)),
             Amount('Total', money(v.totalCents), bold: true),
-            if (v.paidCents > 0) ...[Amount('Deposit paid', money(v.paidCents)), Amount('At the salon', money(v.totalCents - v.paidCents))],
+            if (v.paidCents > 0) ...[Amount(v.inFull ? 'Paid online' : 'Deposit paid', money(v.paidCents)), if (!done && const ['pending', 'confirmed', 'arrived'].contains(v.status)) Amount('At the salon', money(v.totalCents - v.paidCents))],
+            if (v.tipCents > 0) Amount('Your tip', money(v.tipCents)),
           ])),
           if (v.note.isNotEmpty) Note(title: 'Your note', text: v.note),
           Text('Reference ${v.ref}', style: muted(14)),
@@ -225,7 +227,7 @@ class VisitScreen extends StatelessWidget {
           if (v.canChange && !unpaid)
             Btn('Cancel this visit', () async {
               final nav = Navigator.of(context), s = App.read(context);
-              if (!await sure(context, title: 'Cancel this visit?', text: v.paidCents > 0 ? 'Your ${money(v.paidCents)} deposit goes back to your card, and the time opens up for someone else.' : 'The time opens up for someone else.', yes: 'Cancel it', no: 'Keep it')) return;
+              if (!await sure(context, title: 'Cancel this visit?', text: v.paidCents > 0 ? 'Your ${money(v.paidCents)} goes back to your card, and the time opens up for someone else.' : 'The time opens up for someone else.', yes: 'Cancel it', no: 'Keep it')) return;
               await s.act('cancel', {'ref': v.ref});
               s.tab.value = 3;
               nav.popUntil((r) => r.isFirst);
@@ -291,7 +293,7 @@ class _MoveScreenState extends State<MoveScreen> {
           if (starts.isEmpty) Text('Nothing long enough is open with ${first(v.stylist.name)} that day. Try another.', style: muted(16)),
           for (final t in shown) Choose(on: t == at, title: longDay(day!.date), sub: '${first(v.stylist.name)}, done by ${clock(t + minutes)}', right: clock(t), onTap: () => setState(() => _at = t)),
           if (starts.length > shown.length) Align(alignment: Alignment.centerLeft, child: TextLink('More times', () => setState(() => _all = true))),
-          if (v.paidCents > 0) Text('Your ${money(v.paidCents)} deposit moves with you.', style: muted()),
+          if (v.paidCents > 0) Text('The ${money(v.paidCents)} you paid moves with you.', style: muted()),
         ],
       );
     },
@@ -308,24 +310,28 @@ class ReviewScreen extends StatefulWidget {
 class _ReviewScreenState extends State<ReviewScreen> {
   int _stars = 0;
   final _tags = <String>{};
-  final _body = TextEditingController();
+  final _body = TextEditingController(), _other = TextEditingController();
+  Uint8List? _photo;
+  String _tip = '0';
   @override
-  void dispose() { _body.dispose(); super.dispose(); }
+  void dispose() { _body.dispose(); _other.dispose(); super.dispose(); }
   @override
   Widget build(BuildContext context) {
-    final v = widget.v, tags = App.read(context).config?.reviewTags;
+    final v = widget.v, tags = App.read(context).config?.reviewTags, tip = double.tryParse(_tip == 'other' ? _other.text.trim() : _tip) ?? 0;
     return Load(
       'config',
       make: Config.from,
       frame: 'Not now',
       builder: (context, c, _) => Sheet(
         bar: 'Not now',
-        foot: Foot([Btn.big('Post review', _stars == 0 ? null : () async {
+        foot: Foot([Btn.big(tip > 0 ? 'Post review and tip ${money((tip * 100).round())}' : 'Post review', _stars == 0 ? null : () async {
           final s = App.read(context), nav = Navigator.of(context), bar = ScaffoldMessenger.of(context);
-          final out = await s.act('review', {'ref': v.ref, 'rating': _stars, 'body': _body.text, 'tags': _tags.toList()});
+          final out = await s.act('review', {'ref': v.ref, 'rating': _stars, 'body': _body.text, 'tags': _tags.toList(), 'tip': _tip, 'tipOther': _other.text.trim()}, photo: _photo);
           s.refreshMe().ignore();
           nav.pop();
-          tell(bar, '${out['ok']}');
+          final pay = out['to'] as String?;
+          tell(bar, pay == null ? '${out['ok']}' : 'Your review is up. Finish the tip on Stripe’s page.');
+          if (pay != null) await launchUrl(Uri.parse(pay), mode: LaunchMode.inAppBrowserView);
         })]),
         children: [
           Row(children: [
@@ -339,9 +345,64 @@ class _ReviewScreenState extends State<ReviewScreen> {
           Text('What stood out?', style: strong()),
           Wrap(spacing: 8, runSpacing: 8, children: [for (final t in tags ?? c.reviewTags) Pill(t, on: _tags.contains(t), onTap: () => setState(() => _tags.remove(t) || _tags.add(t)))]),
           Field('In your words', _body, lines: 4, max: 1000, hint: 'What would you tell a friend?'),
+          PhotoSlot(_photo, (x) => setState(() => _photo = x)),
           Text('Shows on ${v.salon.name}’s page with your first name.', style: muted(14)),
+          if (v.canTip) TipPick(who: first(v.stylist.name), tip: _tip, other: _other, onChanged: (t) => setState(() => _tip = t)),
         ],
       ),
+    );
+  }
+}
+
+String _moneyWords(Deposit p) => [
+  if (p.held > 0) 'The salon kept ${money(p.held)}.',
+  if (p.back > 0) p.status == 'refunded' ? '${money(p.back)} has been sent back to your card. Banks can take a few days.' : '${money(p.back)} is being sent back to your card.',
+].join(' ');
+
+/// None, $3, $5, or an amount of their own.
+class TipPick extends StatelessWidget {
+  const TipPick({super.key, required this.who, required this.tip, required this.other, required this.onChanged, this.none = true});
+  final String who, tip;
+  final TextEditingController other;
+  final ValueChanged<String> onChanged;
+  final bool none;
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    Text('Tip $who', style: strong()),
+    const SizedBox(height: 10),
+    Wrap(spacing: 8, runSpacing: 8, children: [for (final (v, t) in [if (none) ('0', 'None'), ('3', r'$3'), ('5', r'$5'), ('other', 'Other')]) Pill(t, on: tip == v, onTap: () => onChanged(v))]),
+    if (tip == 'other') Padding(padding: const EdgeInsets.only(top: 14), child: Field('Tip in dollars', other, type: const TextInputType.numberWithOptions(decimal: true), max: 6, onChanged: (_) => onChanged('other'))),
+    const SizedBox(height: 10),
+    Text('By card on Stripe’s page. It goes to the salon, marked for $who.', style: muted(14)),
+  ]);
+}
+
+/// A tip after the review is already posted.
+class TipScreen extends StatefulWidget {
+  const TipScreen(this.v, {super.key});
+  final Visit v;
+  @override
+  State<TipScreen> createState() => _TipScreenState();
+}
+
+class _TipScreenState extends State<TipScreen> {
+  String _tip = '5';
+  final _other = TextEditingController();
+  @override
+  void dispose() { _other.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) {
+    final who = first(widget.v.stylist.name), tip = double.tryParse(_tip == 'other' ? _other.text.trim() : _tip) ?? 0;
+    return Sheet(
+      bar: 'Not now',
+      title: 'Thank $who',
+      foot: Foot([Btn.big(tip > 0 ? 'Tip ${money((tip * 100).round())}' : 'Choose an amount', tip <= 0 ? null : () async {
+        final nav = Navigator.of(context);
+        final out = await App.read(context).act('tip', {'ref': widget.v.ref, 'tip': _tip, 'tipOther': _other.text.trim()});
+        nav.pop();
+        await launchUrl(Uri.parse(out['to'] as String), mode: LaunchMode.inAppBrowserView);
+      })]),
+      children: [Text('${widget.v.title}, ${dayMonthLong(widget.v.date)}', style: muted(16)), TipPick(who: who, tip: _tip, other: _other, none: false, onChanged: (t) => setState(() => _tip = t))],
     );
   }
 }

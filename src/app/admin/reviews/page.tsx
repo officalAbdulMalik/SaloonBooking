@@ -4,7 +4,7 @@ import { settleReview } from "@/actions/admin";
 import { Rows } from "@/components/bars";
 import { Head } from "@/components/shell";
 import { ActionForm, Submit } from "@/components/submit";
-import { Empty, Section, Stats, Tag } from "@/components/ui";
+import { Empty, Photo, Section, Stats, Tag } from "@/components/ui";
 import { getDb } from "@/db";
 import { bookings, reviews, salons, users } from "@/db/schema";
 import { requireAdmin } from "@/lib/auth";
@@ -27,6 +27,7 @@ export default async function Reviews() {
     <article key={r.id} className="card flex flex-col gap-3.5 p-6">
       <div className="flex flex-wrap items-start justify-between gap-3"><div><strong className="text-lg font-semibold">{salon}</strong><p className="text-[15px] text-muted">{title}, by {who || "a customer"}, {dayMonthLong(toLocal(r.createdAt, HOME_TZ).date)}</p></div><Tag tone="warn">{r.rating} out of 5</Tag></div>
       <p className="text-lg">{r.body || r.tags.join(", ") || "No words, just stars."}</p>
+      {r.photo && <span className="relative block h-[180px] w-[150px] overflow-hidden rounded-xl"><Photo src={r.photo} alt={`Photo from ${who?.split(" ")[0] || "a customer"}`} sizes="150px" /></span>}
       {r.reportReason && <p className="rounded-lg bg-ground px-4 py-3"><strong className="font-semibold">Why the salon reported it:</strong> {r.reportReason}</p>}
       <ActionForm action={settleReview} label="Decide on this review" className="flex flex-wrap gap-2"><input type="hidden" name="id" value={r.id} />{r.status === "reported" ? <><Submit name="to" value="live" kind="line">Keep it</Submit><Submit name="to" value="removed">Take it down</Submit></> : <Submit name="to" value="live" kind="line">Put it back</Submit>}</ActionForm>
     </article>

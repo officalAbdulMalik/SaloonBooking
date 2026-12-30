@@ -1,16 +1,19 @@
 import "server-only";
-import { and, desc, eq, inArray, isNull, ne, notInArray, or, gt } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, like, ne, notInArray, or, gt } from "drizzle-orm";
 import { getDb } from "@/db";
-import { bookings, reviews, salons, saved, services, stylists, users, waitlist, outbox, chairTime, type Salon, type User } from "@/db/schema";
+import { tips, bookings, reviews, salons, saved, services, memberships, stylistInvites, stylists, users, waitlist, outbox, chairTime, type Salon, type User } from "@/db/schema";
+import { checkStripe } from "@/actions/panel";
+import { ownersOf } from "./notices";
 import { depositFor, openPieces, partsOf, startTimes, totalMin } from "./availability";
 import { invitesFor, mySalon } from "./auth";
 import { findUser, freeToChange, isUpcoming } from "./booking";
+import { COUNTRIES } from "./countries";
 import { chats, readChat, unread } from "./chat";
 import { firebaseConfig, firebaseEmulator, isDemo, paymentsOn, siteUrl } from "./env";
 import { CATEGORIES, LOOK_GROUPS, LOOKS, REVIEW_TAGS } from "./looks";
 import { areas, DEFAULT_SERVICE, findSalons, getSalon, HOME_TZ, nextDayWithRoom, openDays, openWeek, ratings, serviceNames, workingDays, type OpenDay } from "./market";
-import { clientRows, dayBoard, finished, monday, nowIn, satWith, standing } from "./panel";
-import { depositOf, settlePayment } from "./payments";
+import { clientRows, dayBoard, finished, monday, nowIn, satWith, standing, tipsSince } from "./panel";
+import { canTip, depositOf, heldOf, returnedOf, settlePayment, settleTips, tipsOf } from "./payments";
 import { isSaved, visits, waiting, type Visit } from "./people";
 import { canDo, loadChairs, loadServices, type Chair } from "./schedule";
 import { addDays, isDate, today, toLocal, weekday } from "./time";
@@ -30,17 +33,20 @@ const place = (s: Salon) => ({ slug: s.slug, name: s.name, area: s.area, address
 const visitOf = async (v: Visit) => (await visitsOf([v]))[0];
 
 async function visitsOf(list: Visit[]) {
-  const paid = await depositOf(await getDb(), list.map((v) => v.booking.id));
+  const db = await getDb();
+  const all = list.map((v) => v.booking.id);
+  const [paid, thanks] = await Promise.all([depositOf(db, all), tipsOf(db, all)]);
   return list.map(({ booking: b, salon, stylist, reviewed }) => {
     const at = toLocal(b.startsAt, salon.timezone);
     const money = paid.get(b.id);
     const upcoming = isUpcoming(b);
+    const tipCents = thanks.get(b.id) ?? 0;
     return {
       ref: b.ref, status: b.status, title: b.title, note: b.note, lines: b.lines, parts: b.parts, serviceIds: b.serviceIds,
       date: at.date, start: at.min, end: at.min + (b.endsAt.getTime() - b.startsAt.getTime()) / 60000, startsAt: b.startsAt, endsAt: b.endsAt,
-      totalCents: b.totalCents, depositCents: b.depositCents, deposit: money ? { status: money.status, cents: money.cents, url: money.url } : null,
+      totalCents: b.totalCents, depositCents: b.depositCents, deposit: money ? { status: money.status, cents: money.cents, url: money.url, held: heldOf(money), back: returnedOf(money), keep: Math.min(money.keepCents ?? money.cents, money.cents) } : null,
       heldUntil: b.payBy ? toLocal(b.payBy, salon.timezone).min : null,
-      upcoming, canChange: upcoming && freeToChange(b, salon), live: ["pending", "confirmed", "arrived"].includes(b.status), reviewed,
+      upcoming, canChange: upcoming && freeToChange(b, salon), live: ["pending", "confirmed", "arrived"].includes(b.status), reviewed, tipCents, canTip: canTip(b, salon, tipCents),
       salon: place(salon), stylist: face(stylist),
     };
   });
@@ -107,7 +113,7 @@ const open = {
       loadServices(db, [salon.id]),
       ratings(),
       isSaved(user, "salon", salon.slug),
-      db.select({ rating: reviews.rating, body: reviews.body, at: reviews.createdAt, name: users.name, title: bookings.title }).from(reviews).innerJoin(bookings, eq(bookings.id, reviews.bookingId)).leftJoin(users, eq(users.id, reviews.userId)).where(and(eq(reviews.salonId, salon.id), ne(reviews.status, "removed"), ne(reviews.body, ""))).orderBy(desc(reviews.createdAt)).limit(6),
+      db.select({ rating: reviews.rating, body: reviews.body, photo: reviews.photo, at: reviews.createdAt, name: users.name, title: bookings.title }).from(reviews).innerJoin(bookings, eq(bookings.id, reviews.bookingId)).leftJoin(users, eq(users.id, reviews.userId)).where(and(eq(reviews.salonId, salon.id), ne(reviews.status, "removed"), or(ne(reviews.body, ""), isNotNull(reviews.photo)))).orderBy(desc(reviews.createdAt)).limit(6),
     ]);
     const hours = Array.from({ length: 7 }, (_, w) => {
       const h = chairs.flatMap((c) => c.hours[w] ?? []);
@@ -191,6 +197,7 @@ const signedIn = {
       if (due?.status === "open") await settlePayment(db, due.sessionId).catch((e) => console.error("Payment check failed:", (e as Error).message));
       [v] = await visits(user.id, v.booking.ref);
     }
+    if (v.booking.status === "done" && paymentsOn()) await settleTips(db, v.booking.id);
     return visitOf(v);
   },
   async move({ user, q }: { user: User; q: URLSearchParams }) {
@@ -213,6 +220,16 @@ const signedIn = {
       })),
     };
   },
+  /** Everything paid by card, newest visit first. */
+  async payments({ user }: { user: User }) {
+    const mine = await visits(user.id), db = await getDb();
+    // They often come here straight from Stripe's page, so ask how those went first.
+    const open = mine.length ? await db.selectDistinct({ id: tips.bookingId }).from(tips).where(and(inArray(tips.bookingId, mine.map((v) => v.booking.id)), eq(tips.status, "open"))) : [];
+    const due = [...(await depositOf(db, mine.filter((v) => v.booking.status === "unpaid").map((v) => v.booking.id))).values()].filter((d) => d.status === "open");
+    await Promise.all([...open.map((t) => settleTips(db, t.id)), ...due.map((d) => settlePayment(db, d.sessionId).catch((e) => console.error("Payment check failed:", (e as Error).message)))]);
+    const all = await visitsOf(open.length || due.length ? await visits(user.id) : mine);
+    return { visits: all.filter((v) => v.tipCents || (v.deposit && (v.deposit.held || v.deposit.back))) };
+  },
   alerts: ({ user }: { user: User }) => alerts(user),
   async chats({ user, q }: { user: User; q: URLSearchParams }) {
     const as = await sideOf(user, q);
@@ -229,7 +246,7 @@ const signedIn = {
     return {
       name: customer ? row.salon.name : row.user.name || "A customer", photo: customer ? row.salon.photo : row.user.photo, about: customer ? row.salon.address : "", phone: customer ? row.salon.phone : row.user.phone,
       next: next ? await visitOf(next) : null, today: now,
-      messages: row.messages.map((m) => ({ id: m.id, mine: m.side === row.side, body: m.body, ...at(m.createdAt, row.salon.timezone) })),
+      messages: row.messages.map((m) => ({ id: m.id, mine: m.side === row.side, body: m.body, photo: m.photo, ...at(m.createdAt, row.salon.timezone) })),
     };
   },
 };
@@ -336,12 +353,13 @@ const staff = {
     const db = await getDb();
     const first = `${now.date.slice(0, 7)}-01`;
     const done = (await finished(s.salon, first)).filter((r) => r.booking.stylistId === chair.id);
+    const tipCents = (await tipsSince(s.salon, first)).get(chair.id) ?? 0;
     const sum = done.reduce((n, r) => n + r.booking.totalCents, 0);
     const start = monday(now.date);
     const off = await db.select().from(chairTime).where(and(eq(chairTime.stylistId, chair.id), isNull(chairTime.bookingId), isNull(chairTime.waitlistId), gt(chairTime.endsAt, new Date()))).orderBy(chairTime.startsAt).limit(20);
     return {
       chairs: all.map(face), chair: { ...face(chair), serviceIds: chair.serviceIds, share: chair.commissionPct }, owner: !s.stylistId, today: now.date,
-      visits: done.length, soldCents: sum, payCents: Math.round((sum * chair.commissionPct) / 100),
+      visits: done.length, tipCents, soldCents: sum, payCents: Math.round((sum * chair.commissionPct) / 100),
       week: Array.from({ length: 7 }, (_, i) => { const date = addDays(start, i); return { date, weekday: weekday(date), hours: chair.hours[weekday(date)] ?? null }; }),
       off: off.map((o) => {
         const a = toLocal(o.startsAt, s.salon.timezone);
@@ -350,6 +368,41 @@ const staff = {
         return { id: o.id, reason: o.reason, from: a.date, to: whole ? addDays(e.date, -1) : e.date, whole, start: a.min, end: e.min };
       }),
     };
+  },
+  /** What happened in the calendar lately: for an owner the whole salon, for a stylist their own chair. */
+  async alerts(s: Staff) {
+    const db = await getDb();
+    const owners = await ownersOf(db, s.salon.id);
+    if (!owners.length) return { items: [] };
+    const news = await db.select({ key: outbox.dedupeKey, title: outbox.subject, body: outbox.body, link: outbox.link, at: outbox.createdAt }).from(outbox).where(and(inArray(outbox.email, owners), or(like(outbox.link, "%/panel/calendar%"), s.stylistId ? undefined : like(outbox.link, "%/panel/messages%")))).orderBy(desc(outbox.createdAt)).limit(120);
+    const about = (key: string) => key.split(":")[1];
+    const inChair = s.stylistId ? new Set((await db.select({ id: bookings.id }).from(bookings).where(and(eq(bookings.salonId, s.salon.id), eq(bookings.stylistId, s.stylistId))).orderBy(desc(bookings.createdAt)).limit(500)).map((b) => b.id)) : null;
+    // Two owners each get their own copy, so the same news is kept once.
+    const once = new Map(news.filter((n) => !inChair || inChair.has(about(n.key))).map((n) => [n.key.split(":").slice(0, -1).join(":"), n]));
+    return { items: [...once.values()].slice(0, 40).map((n) => ({ kind: n.key.split(":")[0], title: n.title, body: n.body.split("\n\n")[1] ?? "", path: n.link.replace(/^https?:\/\/[^/]+/, ""), at: n.at })) };
+  },
+  /** Everything an owner can change about the salon. */
+  async setup(s: Staff) {
+    if (s.stylistId) return MISSING;
+    const db = await getDb();
+    const { salon } = s;
+    const [menu, team, logins, invites] = await Promise.all([
+      loadServices(db, [salon.id]),
+      loadChairs(db, [salon.id]),
+      db.select({ id: memberships.stylistId, email: users.email }).from(memberships).innerJoin(users, eq(users.id, memberships.userId)).where(eq(memberships.salonId, salon.id)),
+      db.select().from(stylistInvites).where(eq(stylistInvites.salonId, salon.id)),
+    ]);
+    return {
+      salon: { ...place(salon), gallery: salon.gallery, status: salon.status },
+      menu: menu.map((m) => ({ id: m.id, name: m.name, category: m.category, cents: m.priceCents, apply: m.applyMin, develop: m.developMin, finish: m.finishMin, does: team.filter((c) => c.serviceIds.includes(m.id)).map((c) => c.id) })),
+      team: team.map((c) => ({ ...face(c), share: c.commissionPct, serviceIds: c.serviceIds, hours: c.hours, login: logins.find((l) => l.id === c.id)?.email ?? null, invited: invites.find((i) => i.stylistId === c.id)?.email ?? null })),
+      groups: CATEGORIES.map((c) => ({ name: c.name, services: c.services })),
+    };
+  },
+  async deposits(s: Staff) {
+    if (s.stylistId) return MISSING;
+    const online = paymentsOn();
+    return { online, ready: online && (await checkStripe()), started: Boolean(s.salon.stripeAccount), rule: s.salon.depositRule, cents: s.salon.depositCents, countries: COUNTRIES.map(([code, name]) => ({ code, name })) };
   },
   /** The booking rules, so the app can flip one and send the rest back unchanged. */
   async rules(s: Staff) {

@@ -1,4 +1,3 @@
-import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -7,6 +6,7 @@ import '../format.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets/icons.dart';
+import '../widgets/photo.dart';
 import '../widgets/ui.dart';
 import 'bookings.dart';
 import 'chat.dart';
@@ -64,15 +64,48 @@ class YouScreen extends StatelessWidget {
         Column(children: [
           LinkRow('heart', 'Saved', '${plural(me.looks, 'look')}, ${plural(me.salons, 'salon')}', () => push(context, const SavedScreen())),
           LinkRow('chat', 'Messages', me.unread > 0 ? '${me.unread} unread' : 'With your salons', () => push(context, const ChatsScreen())),
+          LinkRow('card', 'Payments', 'Deposits, visits and tips paid by card', () => push(context, const PaymentsScreen())),
           LinkRow('bell', 'Emails from us', 'Reminders and gaps', () => push(context, EditPrefs(me))),
           LinkRow('star', 'Your reviews', me.toReview > 0 ? '${me.toReview} waiting' : 'All done', () => home(context, tab: 3)),
           LinkRow('mail', 'Help', 'Ask us anything', () => push(context, HelpScreen(me: me))),
           if (me.work case final w?) LinkRow('store', w.owner ? 'Run ${w.salon}' : 'My day at ${w.salon}', 'Switch to the salon side', () => s.goTo(work: true)),
           LinkRow('out', 'Sign out', me.email, () => leave(context)),
+          LinkRow('x', 'Delete your account', 'For good', () => push(context, const DeleteScreen())),
         ]),
       ]),
     );
   }
+}
+
+/// Money paid through the app. Stripe keeps the cards, so there are none to show or remove here.
+class PaymentsScreen extends StatelessWidget {
+  const PaymentsScreen({super.key});
+  @override
+  Widget build(BuildContext context) => Load(
+    'payments',
+    frame: 'You',
+    make: (j) => listOf(j['visits'], Visit.from),
+    builder: (context, list, _) => Sheet(
+      bar: 'You',
+      title: 'Payments',
+      children: [
+        Text('You type your card on Stripe’s page each time. We never see it or keep it.', style: muted(16)),
+        if (list.isEmpty) const Empty('Nothing paid online', 'Deposits, visits you pay up front and tips show here.'),
+        for (final v in list)
+          CardBox(
+            onTap: () => push(context, VisitScreen(v.ref)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text(v.salon.name, style: strong()),
+              Text('${v.title}, ${dayMonthLong(v.date)}', style: muted(14)),
+              const SizedBox(height: 8),
+              if (v.paidCents > 0) Amount(v.deposit!.back > 0 ? 'Kept by the salon' : v.inFull ? 'Paid in full' : 'Deposit', money(v.paidCents)),
+              if ((v.deposit?.back ?? 0) > 0) Amount(v.deposit!.status == 'refunded' ? 'Sent back to your card' : 'On its way back to your card', money(v.deposit!.back)),
+              if (v.tipCents > 0) Amount('Tip for ${first(v.stylist.name)}', money(v.tipCents)),
+            ]),
+          ),
+      ],
+    ),
+  );
 }
 
 Future<void> leave(BuildContext context) async {
@@ -103,14 +136,9 @@ class _EditProfileState extends State<EditProfile> {
 
   Future<void> _photo() async {
     final s = App.read(context);
-    final XFile? x;
-    try {
-      x = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1200, maxHeight: 1200, imageQuality: 85);
-    } catch (_) {
-      throw const Problem('We couldn’t open your photos. Check that SaloonBooking may see them in Settings.');
-    }
+    final x = await pickPhoto(size: 1200);
     if (x == null) return;
-    await s.act('photo', {}, photo: await x.readAsBytes());
+    await s.act('photo', {}, photo: x);
     await s.refreshMe();
   }
 
@@ -196,4 +224,40 @@ class _HelpScreenState extends State<HelpScreen> {
       Wrap(spacing: 18, children: [for (final (t, p) in const [('Common questions', '/help'), ('Terms', '/terms'), ('Privacy', '/privacy')]) TextLink(t, () => launchUrl(Uri.parse('${App.read(context).server}$p'), mode: LaunchMode.inAppBrowserView))]),
     ],
   );
+}
+
+class DeleteScreen extends StatefulWidget {
+  const DeleteScreen({super.key});
+  @override
+  State<DeleteScreen> createState() => _DeleteScreenState();
+}
+
+class _DeleteScreenState extends State<DeleteScreen> {
+  final _password = TextEditingController();
+  @override
+  void dispose() { _password.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) {
+    final s = App.of(context);
+    return Sheet(
+      bar: 'You',
+      title: 'Delete your account?',
+      foot: Foot([Btn.big('Delete it for good', () async {
+        if (_password.text.isEmpty) throw const Problem('Type your password first.');
+        final nav = Navigator.of(context), bar = ScaffoldMessenger.of(context);
+        await s.deleteAccount(_password.text);
+        nav.popUntil((r) => r.isFirst);
+        tell(bar, 'Your account is deleted.');
+      })]),
+      children: [
+        Text('Your profile, hair notes, photos, reviews, saved things and conversations go straight away. We can’t bring them back.', style: plain()),
+        Text('Salons keep the date and price of past visits, without your name.', style: muted(16)),
+        Field('Your password', _password, secret: true, max: 200, autofill: AutofillHints.password),
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('No password because you use Google?', style: muted(16)),
+          TextLink('Delete it on the website', () => launchUrl(Uri.parse('${s.server}/delete-account'), mode: LaunchMode.externalApplication)),
+        ]),
+      ],
+    );
+  }
 }

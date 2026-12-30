@@ -186,6 +186,7 @@ export const reviews = pgTable("reviews", {
   rating: integer("rating").notNull(),
   tags: text("tags").array().notNull().default([]),
   body: text("body").notNull().default(""),
+  photo: text("photo"),
   status: text("status").$type<"live" | "reported" | "removed">().notNull().default("live"),
   reportReason: text("report_reason").notNull().default(""),
   createdAt: at("created_at").notNull().defaultNow(),
@@ -229,7 +230,22 @@ export const payments = pgTable("payments", {
   url: text("url").notNull(),
   intentId: text("intent_id"),
   cents: integer("cents").notNull(),
+  /** The most the salon may keep if they cancel late or don't come. */
+  keepCents: integer("keep_cents"),
+  /** What goes back, when that isn't all of it. */
+  refundCents: integer("refund_cents"),
   status: text("status").$type<"open" | "paid" | "expired" | "refund_due" | "refunded">().notNull().default("open"),
+  createdAt: at("created_at").notNull().defaultNow(),
+  updatedAt: at("updated_at").notNull().defaultNow(),
+});
+
+export const tips = pgTable("tips", {
+  id: id(),
+  bookingId: uuid("booking_id").notNull(),
+  stylistId: uuid("stylist_id").notNull(),
+  sessionId: text("session_id").notNull(),
+  cents: integer("cents").notNull(),
+  status: text("status").$type<"open" | "paid" | "expired">().notNull().default("open"),
   createdAt: at("created_at").notNull().defaultNow(),
   updatedAt: at("updated_at").notNull().defaultNow(),
 });
@@ -264,6 +280,7 @@ export const chatMessages = pgTable("chat_messages", {
   conversationId: uuid("conversation_id").notNull(),
   side: text("side").$type<Side>().notNull(),
   body: text("body").notNull(),
+  photo: text("photo"),
   createdAt: at("created_at").notNull().defaultNow(),
 });
 

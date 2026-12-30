@@ -1,10 +1,18 @@
+"use client";
+
+import { useState } from "react";
 import { review } from "@/actions/customer";
 import { REVIEW_TAGS } from "@/lib/looks";
 import { ActionForm, Submit } from "./submit";
 import { Icon } from "./icon";
+import { PhotoField } from "./photo-form";
+import { TipField } from "./tip-form";
 import { Label } from "./ui";
 
-export const ReviewForm = ({ refCode }: { refCode: string }) => (
+/** [who] is the stylist, given only when this salon can take a tip. */
+export function ReviewForm({ refCode, who }: { refCode: string; who?: string }) {
+  const [tip, setTip] = useState("0");
+  return (
   <ActionForm action={review} label="Leave a review">
     <input type="hidden" name="ref" value={refCode} />
     <fieldset>
@@ -27,6 +35,9 @@ export const ReviewForm = ({ refCode }: { refCode: string }) => (
       ))}
     </div>
     <Label label="Anything to add?"><textarea name="body" rows={3} maxLength={1000} className="field h-auto py-3" /></Label>
-    <Submit className="self-start">Post review</Submit>
+    <PhotoField label="Add a photo" />
+    {who && <TipField who={who} onPick={setTip} />}
+    <Submit className="self-start">{Number(tip) > 0 ? `Post review and tip $${tip}` : "Post review"}</Submit>
   </ActionForm>
-);
+  );
+}
