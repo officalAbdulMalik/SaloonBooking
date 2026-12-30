@@ -171,11 +171,14 @@ class Booked extends StatelessWidget {
 }
 
 Future<void> toCalendar(BuildContext context, Visit v) async {
-  var ok = false;
+  var ok = false, opened = false;
   try {
     ok = await Add2Calendar.addEvent2Cal(Event(title: '${v.title} at ${v.salon.name}', description: 'With ${v.stylist.name}. Reference ${v.ref}.', location: '${v.salon.name}, ${v.salon.address}', startDate: v.startsAt.toLocal(), endDate: v.endsAt.toLocal()));
+    opened = true;
   } catch (_) {}
-  if (!ok && context.mounted) say(context, 'We couldn’t open a calendar on this phone.');
+  if (ok || !context.mounted) return;
+  // An iPhone also answers no when someone closes the calendar without saving.
+  say(context, opened && defaultTargetPlatform == TargetPlatform.iOS ? 'Not added to your calendar.' : 'We couldn’t open a calendar on this phone.');
 }
 
 /// One visit. While its deposit is unpaid this keeps asking, so it changes by itself when the money arrives.

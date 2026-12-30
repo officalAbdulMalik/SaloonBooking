@@ -71,8 +71,9 @@ Future<Session> open(WidgetTester t, Server server, {MemoryVault? vault}) async 
   t.view.devicePixelRatio = 3;
   addTearDown(t.view.reset);
   final s = Session(client: server.client, vault: vault ?? MemoryVault());
-  await s.start();
+  // The same order as main(): the app is on screen before the session has been read.
   await t.pumpWidget(SaloonBooking(session: s));
+  await s.start();
   await t.pumpAndSettle();
   return s;
 }
@@ -206,6 +207,38 @@ void main() {
     expect(find.text('Your Thursday'), findsOneWidget);
     expect(find.text('Free for 35 min'), findsOneWidget);
     expect(find.text('Maya T.'), findsNWidgets(2));
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a stylist signs in from the welcome screen, joins the salon that invited them, and lands on their day', (t) async {
+    final answers = <String, Map>{'me': {...me(), 'invites': [{'id': 'i1', 'salon': 'Copper & Comb', 'as': 'Priya Nair', 'photo': null}]}, 'act/invite': {'ok': 'Joined.'}};
+    await open(t, Server(answers: answers));
+    await t.tap(find.text('I work at a salon'));
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.text('Maya, a customer'));
+    await t.tap(find.text('Maya, a customer'));
+    await t.pumpAndSettle();
+    expect(find.text('Join a salon'), findsOneWidget);
+    answers['me'] = me({'salon': 'Copper & Comb', 'role': 'stylist'});
+    await t.tap(find.text('Join the team'));
+    await t.pumpAndSettle();
+    expect(find.text('Join a salon'), findsNothing);
+    expect(find.text('Your Thursday'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('someone no salon has invited can go back from the invitation screen', (t) async {
+    await open(t, Server());
+    await t.tap(find.text('I work at a salon'));
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.text('Maya, a customer'));
+    await t.tap(find.text('Maya, a customer'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('No salon has invited'), findsOneWidget);
+    await t.tap(find.bySemanticsLabel('Back').first);
+    await t.pumpAndSettle();
+    expect(find.text('Join a salon'), findsNothing);
+    expect(find.text('Find'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
 

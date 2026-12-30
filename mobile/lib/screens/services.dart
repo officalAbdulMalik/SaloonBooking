@@ -17,6 +17,7 @@ class ServiceRow extends StatelessWidget {
   Widget build(BuildContext context) => MergeSemantics(
     child: Semantics(
       checked: on,
+      enabled: onTap != null,
       child: CardBox(
         pad: 0,
         color: on ? C.pale : Colors.white,

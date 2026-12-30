@@ -148,7 +148,10 @@ class _SignInScreenState extends State<SignInScreen> with WidgetsBindingObserver
     if (s.me?.work != null) {
       await s.goTo(work: true);
     } else if (widget.work && mounted) {
-      await Navigator.pushReplacement(context, MaterialPageRoute<void>(builder: (_) => const JoinScreen()));
+      // Signing in may already have closed this screen, so go back to the first one before opening the invitation on top.
+      Navigator.of(context).popUntil((r) => r.isFirst);
+      push(context, const JoinScreen());
+      return;
     } else {
       s.tab.value = 0;
     }
