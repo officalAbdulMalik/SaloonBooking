@@ -34,6 +34,7 @@ export default async function Book({ params, searchParams }: PageProps<"/salons/
         chairs={chairs.map(({ id, name, title, photo, serviceIds }) => ({ id, name, title, photo, serviceIds }))}
         days={days}
         last={last}
+        viaLink={q.via === "link"}
         me={user && { name: user.name, phone: user.phone }}
         initial={{ services, date: list[0] ?? asked, start: Number.isInteger(start) ? start : null, stylist: typeof q.stylist === "string" ? q.stylist : null, confirm: q.confirm === "1" }}
       />

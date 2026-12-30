@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, ne } from "drizzle-orm";
 import { Icon } from "@/components/icon";
 import { Hours, rangeFor, Ribbon } from "@/components/ribbon";
 import { SaveButton } from "@/components/save-button";
@@ -30,7 +30,7 @@ export default async function SalonPage({ params }: PageProps<"/salons/[slug]">)
     loadServices(db, [salon.id]),
     ratings(),
     isSaved(user, "salon", salon.slug),
-    db.select({ r: reviews, name: users.name, title: bookings.title }).from(reviews).innerJoin(bookings, eq(bookings.id, reviews.bookingId)).leftJoin(users, eq(users.id, reviews.userId)).where(and(eq(reviews.salonId, salon.id), eq(reviews.status, "live"))).orderBy(desc(reviews.createdAt)).limit(40),
+    db.select({ r: reviews, name: users.name, title: bookings.title }).from(reviews).innerJoin(bookings, eq(bookings.id, reviews.bookingId)).leftJoin(users, eq(users.id, reviews.userId)).where(and(eq(reviews.salonId, salon.id), ne(reviews.status, "removed"))).orderBy(desc(reviews.createdAt)).limit(40),
   ]);
   const week = await openWeek(salon, chairs, menu, workingDays(salon, chairs, 5));
   const range = rangeFor(chairs.flatMap((c) => Object.values(c.hours)));

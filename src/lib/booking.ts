@@ -253,8 +253,15 @@ export async function offerGaps(db: Db, salon: Salon, date: string, now = new Da
   return offered;
 }
 
+/** Visits nobody closed by hand count as finished once their time is up, and unanswered requests lapse. */
+async function settleVisits(db: Db, now: Date) {
+  await db.update(bookings).set({ status: "done" }).where(and(inArray(bookings.status, ["confirmed", "arrived"]), lt(bookings.endsAt, now)));
+  await db.update(bookings).set({ status: "cancelled" }).where(and(eq(bookings.status, "pending"), lt(bookings.startsAt, now)));
+}
+
 /** Lets go of offers nobody answered in time and passes the gap to the next person. */
 export async function sweepHolds(db: Db, now = new Date()) {
+  await settleVisits(db, now);
   const late = await db
     .update(waitlist)
     .set({ status: "passed" })

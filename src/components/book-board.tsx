@@ -23,9 +23,10 @@ type Props = {
   last: string;
   me: { name: string; phone: string } | null;
   initial: { services: string[]; date: string; start: number | null; stylist: string | null; confirm: boolean };
+  viaLink: boolean;
 };
 
-export function BookBoard({ salon, menu, chairs, days, last, me, initial }: Props) {
+export function BookBoard({ salon, menu, chairs, days, last, me, initial, viaLink }: Props) {
   const router = useRouter();
   const [picked, setPicked] = useState(initial.services);
   const [date, setDate] = useState(initial.date);
@@ -50,7 +51,7 @@ export function BookBoard({ salon, menu, chairs, days, last, me, initial }: Prop
   const mine = at && rows.find((r) => r.id === at.who && r.starts.includes(at.start)) ? at : null;
   const who = chairs.find((c) => c.id === mine?.who);
   const none = picked.length > 0 && rows.every((r) => !r.starts.length);
-  const here = `/salons/${salon.slug}/book?${new URLSearchParams({ services: picked.join(","), date, ...(mine ? { start: String(mine.start), stylist: mine.who } : {}) })}`;
+  const here = `/salons/${salon.slug}/book?${new URLSearchParams({ services: picked.join(","), date, ...(mine ? { start: String(mine.start), stylist: mine.who } : {}), ...(viaLink ? { via: "link" } : {}) })}`;
 
   const next = () => {
     if (!me) router.push(`/sign-in?next=${encodeURIComponent(`${here}&confirm=1`)}`);
@@ -74,6 +75,7 @@ export function BookBoard({ salon, menu, chairs, days, last, me, initial }: Prop
             <input type="hidden" name="services" value={picked.join(",")} />
             <input type="hidden" name="stylist" value={mine.who} />
             <input type="hidden" name="date" value={date} />
+            <input type="hidden" name="via" value={viaLink ? "link" : ""} />
             <input type="hidden" name="start" value={mine.start} />
             <div className="grid gap-3.5 sm:grid-cols-2">
               <Label label="Full name"><input name="name" className="field" defaultValue={me.name} autoComplete="name" required minLength={2} maxLength={80} /></Label>
@@ -119,7 +121,7 @@ export function BookBoard({ salon, menu, chairs, days, last, me, initial }: Prop
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-2xl">Pick a chair and a start time</h2>
             <label className="flex items-center gap-2 text-[15px] font-semibold">Go to
-              <input type="date" aria-label="Go to a day" className="field h-11 w-auto" value={date} min={days[0]?.date} max={last} onChange={(e) => { const v = e.target.value; if (!v || v > last) return; if (days.some((d) => d.date === v)) setDate(v); else router.replace(`/salons/${salon.slug}/book?services=${picked.join(",")}&date=${v}`, { scroll: false }); }} />
+              <input type="date" aria-label="Go to a day" className="field h-11 w-auto" value={date} min={days[0]?.date} max={last} onChange={(e) => { const v = e.target.value; if (!v || v > last) return; if (days.some((d) => d.date === v)) setDate(v); else router.replace(`/salons/${salon.slug}/book?services=${picked.join(",")}&date=${v}${viaLink ? "&via=link" : ""}`, { scroll: false }); }} />
             </label>
           </div>
           <div className="noscroll -mx-5 flex gap-2 overflow-x-auto px-5 sm:mx-0 sm:flex-wrap sm:px-0">

@@ -1,11 +1,11 @@
 import "server-only";
-import { and, asc, avg, count, eq, sql } from "drizzle-orm";
+import { and, asc, avg, count, eq, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { reviews, salons, services, type Salon, type Service } from "@/db/schema";
 import { openPieces, partsOf, totalMin, union, type Span } from "./availability";
 import { sweepHolds } from "./booking";
 import { canDo, dayKey, earliest, loadChairs, loadDays, startsFor, type Chair } from "./schedule";
-import { addDays, today } from "./time";
+import { addDays, today, toLocal } from "./time";
 
 export const DEFAULT_SERVICE = "Cut and finish";
 /** Until salons in more than one time zone sign up, "today" on search pages follows this one. */
@@ -13,7 +13,7 @@ export const HOME_TZ = "America/New_York";
 
 export async function ratings(): Promise<Map<string, { score: number; count: number }>> {
   const db = await getDb();
-  const rows = await db.select({ id: reviews.salonId, score: avg(reviews.rating), n: count() }).from(reviews).where(eq(reviews.status, "live")).groupBy(reviews.salonId);
+  const rows = await db.select({ id: reviews.salonId, score: avg(reviews.rating), n: count() }).from(reviews).where(ne(reviews.status, "removed")).groupBy(reviews.salonId);
   return new Map(rows.map((r) => [r.id, { score: Number(r.score), count: r.n }]));
 }
 
@@ -133,9 +133,12 @@ export async function openWeek(salon: Salon, chairs: Chair[], menu: Service[], d
 /** Everything the browser needs to work out start times by itself, for whichever services are ticked. */
 export type OpenDay = { date: string; notBefore: number | null; chairs: { id: string; hours: Span | null; busy: Span[] }[] };
 
-export async function openDays(salon: Salon, chairs: Chair[], dates: string[], ignoreBookingId?: string): Promise<OpenDay[]> {
+export async function openDays(salon: Salon, chairs: Chair[], dates: string[], { ignore, desk = false }: { ignore?: string; desk?: boolean } = {}): Promise<OpenDay[]> {
   const db = await getDb();
   await sweepHolds(db);
-  const days = await loadDays(db, chairs, dates, salon.timezone, ignoreBookingId);
-  return dates.map((date) => ({ date, notBefore: earliest(salon, date), chairs: chairs.map((c) => ({ id: c.id, ...days.get(dayKey(c.id, date))! })) }));
+  const days = await loadDays(db, chairs, dates, salon.timezone, ignore);
+  // The desk can book right up to the minute. Customers follow the salon’s notice and look-ahead rules.
+  const now = toLocal(new Date(), salon.timezone);
+  const deskFrom = (d: string) => (d < now.date ? null : d === now.date ? now.min : 0);
+  return dates.map((date) => ({ date, notBefore: desk ? deskFrom(date) : earliest(salon, date), chairs: chairs.map((c) => ({ id: c.id, ...days.get(dayKey(c.id, date))! })) }));
 }

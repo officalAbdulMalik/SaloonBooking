@@ -30,7 +30,7 @@ export default async function BookingPage({ params, searchParams }: PageProps<"/
   const upcoming = isUpcoming(b);
   const canChange = upcoming && freeToChange(b, salon);
   const chairs = canChange && salon.status === "live" ? (await loadChairs(await getDb(), [salon.id])).filter((c) => c.id === b.stylistId) : [];
-  const days = chairs.length ? await openDays(salon, chairs, workingDays(salon, chairs, 8), b.id) : [];
+  const days = chairs.length ? await openDays(salon, chairs, workingDays(salon, chairs, 8), { ignore: b.id }) : [];
   const title = upcoming
     ? fresh ? (b.status === "pending" ? `${weekdayName(at.date)} at ${clock(at.min)}. Sent to the salon.` : `${weekdayName(at.date)} at ${clock(at.min)}. The chair’s yours.`) : `${longDay(at.date)}, ${clock(at.min)}`
     : `${b.title} at ${salon.name}`;
